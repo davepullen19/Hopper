@@ -18,6 +18,17 @@ export async function verifyPassword(password: string, hash: string) {
   return bcrypt.compare(password, hash);
 }
 
+export async function authenticateCredentials(email: string, password: string) {
+  const user = await prisma.user.findUnique({
+    where: { email: email.toLowerCase() },
+    select: { id: true, name: true, email: true, role: true, passwordHash: true },
+  });
+  if (!user?.passwordHash || !(await verifyPassword(password, user.passwordHash))) {
+    return null;
+  }
+  return { id: user.id, name: user.name, email: user.email, role: user.role };
+}
+
 // ---- cookie helpers (server actions / route handlers) ----
 export async function setSessionCookie(userId: string) {
   const token = await createSessionToken(userId);

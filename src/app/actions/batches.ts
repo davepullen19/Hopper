@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { createPlannedBatch } from "@/lib/batches";
 import {
   batchSchema,
   batchStatusUpdateSchema,
@@ -28,20 +29,8 @@ export async function createBatch(input: unknown): Promise<ActionResult<string>>
   const parsed = batchSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
-  const { recipeId, productId, brewDate, ...rest } = parsed.data;
   try {
-    const batch = await prisma.batch.create({
-      data: {
-        ...rest,
-        recipeId: recipeId || null,
-        productId: productId || null,
-        brewDate: brewDate ? new Date(brewDate) : null,
-        status: "PLANNED",
-        events: {
-          create: { type: "CREATED", notes: "Batch created" },
-        },
-      },
-    });
+    const batch = await createPlannedBatch(parsed.data);
     revalidateBatches(batch.id);
     return { ok: true, data: batch.id };
   } catch (e) {

@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { Menu, X, Beer, LogOut } from "lucide-react";
+import Link, { useLinkStatus } from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { Menu, X, Beer, LogOut, LoaderCircle } from "lucide-react";
 
 import { cn, humanize } from "@/lib/utils";
 import { navItems } from "@/lib/nav";
@@ -11,8 +11,23 @@ import { Button } from "@/components/ui/button";
 import { signOut } from "@/app/actions/auth";
 import type { CurrentUser } from "@/lib/auth";
 
+function NavLinkStatus() {
+  const { pending } = useLinkStatus();
+  return (
+    <span role="status" className="ml-auto">
+      {pending && (
+        <>
+          <LoaderCircle aria-hidden="true" className="h-4 w-4 motion-safe:animate-spin" />
+          <span className="sr-only">Loading page</span>
+        </>
+      )}
+    </span>
+  );
+}
+
 function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
+  const router = useRouter();
   return (
     <nav className="flex flex-col gap-1 px-3">
       {navItems.map((item) => {
@@ -21,11 +36,18 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
             ? pathname === "/"
             : pathname.startsWith(item.href);
         const Icon = item.icon;
+        function prefetchDestination() {
+          if (pathname !== item.href) router.prefetch(item.href);
+        }
         return (
           <Link
             key={item.href}
             href={item.href}
-            onClick={onNavigate}
+            prefetch={false}
+            onMouseEnter={prefetchDestination}
+            onFocus={prefetchDestination}
+            onNavigate={onNavigate}
+            aria-current={pathname === item.href ? "page" : undefined}
             className={cn(
               "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
               active
@@ -35,6 +57,7 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
           >
             <Icon className="h-4 w-4" />
             {item.label}
+            <NavLinkStatus />
           </Link>
         );
       })}

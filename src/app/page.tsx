@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 
 import { prisma } from "@/lib/db";
+import { ACTIVE_BATCH_STATUSES } from "@/lib/batches";
 import { PageHeader } from "@/components/page-header";
 import { StatCard } from "@/components/stat-card";
 import {
@@ -29,13 +30,6 @@ import { formatDateTime, formatNumber } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-const ACTIVE_BATCH_STATUSES = [
-  "PLANNED",
-  "BREWED",
-  "FERMENTING",
-  "CONDITIONING",
-] as const;
-
 export default async function DashboardPage() {
   const [
     activeBatches,
@@ -45,7 +39,7 @@ export default async function DashboardPage() {
     recentMovements,
   ] = await Promise.all([
     prisma.batch.findMany({
-      where: { status: { in: [...ACTIVE_BATCH_STATUSES] } },
+      where: { status: { in: ACTIVE_BATCH_STATUSES } },
       orderBy: { createdAt: "desc" },
       include: { product: true },
     }),

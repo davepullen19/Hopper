@@ -84,6 +84,31 @@ Open http://localhost:3000.
 | `npm run db:reset` | Drop, re-migrate and re-seed |
 | `npm run db:studio` | Open Prisma Studio |
 
+## iOS API
+
+The native client uses the same Hopper accounts and database as the web app. Use
+the deployed HTTPS origin on an iPhone. The local server at
+`http://localhost:3000` is available from the development Mac.
+
+| Method and path | Request | Response |
+|-----------------|---------|----------|
+| `POST /api/v1/auth/sign-in` | JSON with `email` and `password` | `accessToken`, `tokenType`, `expiresIn` (seconds), and `user` with `id`, `name`, `email`, and `role` |
+| `GET /api/v1/inventory` | Optional `q` (name search), `type`, `limit`, and `offset` | Inventory items with quantities and units |
+| `GET /api/v1/batches` | Optional `limit` and `offset` | Planned, brewed, fermenting, and conditioning batches |
+| `POST /api/v1/batches` | JSON with `code`, `name`, `plannedVolume` (liters), and optional `vessel` and `notes` | 201 with the new planned batch's `id` |
+
+Send `Authorization: Bearer <accessToken>` on inventory and batch requests.
+Owners, admins, and brewers can create batches. Other roles receive 403, and
+an existing batch code returns 409. Store the
+token in the iOS Keychain and prompt for sign-in again after expiry. List
+responses use `{ "items": [...], "nextOffset": null }`; pass a non-null
+`nextOffset` as the next request's `offset`. The default page size is 50,
+with a maximum of 100. Dates are ISO 8601 strings.
+
+Errors use `{ "error": { "code": "...", "message": "..." } }`. Invalid
+input returns 400, and invalid credentials or bearer tokens return 401.
+Apply sign-in rate limiting at the hosting layer before exposing the API publicly.
+
 ## Data model
 
 10 models, all in `prisma/schema.prisma`:
