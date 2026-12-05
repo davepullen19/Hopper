@@ -60,6 +60,8 @@ export function BatchActions({
   status,
   hasRecipe,
   defaultProductId,
+  hasVessel,
+  emptied,
   products,
   packagingItems,
 }: {
@@ -68,6 +70,8 @@ export function BatchActions({
   hasRecipe: boolean;
   defaultProductId: string | null;
   plannedVolume: number;
+  hasVessel: boolean;
+  emptied: boolean;
   products: ProductOption[];
   packagingItems: ItemOption[];
 }) {
@@ -84,6 +88,7 @@ export function BatchActions({
   const [newStatus, setNewStatus] = useState(status);
   const [statusNote, setStatusNote] = useState("");
   const [actualVolume, setActualVolume] = useState("");
+  const [finalRun, setFinalRun] = useState(false);
   const [pkgProduct, setPkgProduct] = useState(defaultProductId ?? "");
   const [pkgUnits, setPkgUnits] = useState("");
   const [pkgItem, setPkgItem] = useState("");
@@ -104,7 +109,7 @@ export function BatchActions({
     });
   }
 
-  const terminal = status === "COMPLETE" || status === "DUMPED";
+  const terminal = emptied || status === "COMPLETE" || status === "DUMPED";
 
   return (
     <Card>
@@ -151,7 +156,7 @@ export function BatchActions({
         <Button
           variant="outline"
           disabled={pending || terminal}
-          onClick={() => setPackageOpen(true)}
+          onClick={() => { setFinalRun(false); setPackageOpen(true); }}
         >
           <PackageCheck className="h-4 w-4" /> Package into finished goods
         </Button>
@@ -314,6 +319,12 @@ export function BatchActions({
                 />
               </Field>
             </div>
+            {!hasVessel && (
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={finalRun} onChange={(event) => setFinalRun(event.target.checked)} />
+                Close batch after this run
+              </label>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setPackageOpen(false)}>
@@ -328,11 +339,12 @@ export function BatchActions({
                       batchId,
                       productId: pkgProduct,
                       units: Number(pkgUnits),
+                      finalRun,
                       packagingItemId: pkgItem || undefined,
                       packagingPerUnit: Number(pkgPerUnit || 1),
                     }),
-                  "Batch packaged",
-                  () => setPackageOpen(false)
+                  "Packaging run saved",
+                  () => { setPkgUnits(""); setPackageOpen(false); }
                 )
               }
             >

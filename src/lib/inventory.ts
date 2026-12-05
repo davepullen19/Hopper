@@ -34,6 +34,7 @@ type TxClient = Prisma.TransactionClient | PrismaClient;
  */
 export async function recordMovement(
   tx: TxClient,
+  companyId: string,
   args: {
     inventoryItemId: string;
     type: MovementType;
@@ -46,8 +47,15 @@ export async function recordMovement(
 ) {
   const delta = signedDelta(args.type, args.quantity);
 
-  const movement = await tx.stockMovement.create({
+  // Verify and update the stock item in the same transaction as its movement.
+  await tx.inventoryItem.update({
+    where: { id: args.inventoryItemId, companyId },
+    data: { currentQuantity: { increment: delta } },
+  });
+
+  return tx.stockMovement.create({
     data: {
+      companyId,
       inventoryItemId: args.inventoryItemId,
       type: args.type,
       quantity: delta,
@@ -57,10 +65,4 @@ export async function recordMovement(
     },
   });
 
-  await tx.inventoryItem.update({
-    where: { id: args.inventoryItemId },
-    data: { currentQuantity: { increment: delta } },
-  });
-
-  return movement;
 }

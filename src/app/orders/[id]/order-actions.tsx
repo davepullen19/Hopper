@@ -8,6 +8,7 @@ import { CheckCircle2, Boxes, Truck, Ban, Pencil } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import type { ActionResult } from "@/lib/action-result";
+import type { OrderProduct } from "@/lib/order-stock";
 import {
   confirmOrder,
   allocateOrder,
@@ -20,7 +21,6 @@ import {
 } from "@/app/orders/orders-client";
 
 type Option = { id: string; name: string };
-type ProductOption = { id: string; name: string; unitSize: string };
 
 export function OrderActions({
   orderId,
@@ -33,7 +33,7 @@ export function OrderActions({
   status: string;
   editDefaults: OrderDefaults;
   customers: Option[];
-  products: ProductOption[];
+  products: OrderProduct[];
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -43,8 +43,8 @@ export function OrderActions({
     startTransition(async () => {
       const res = await fn();
       if (res.ok) {
-        toast.success(success);
         if (res.error) toast.warning(res.error);
+        else toast.success(success);
         router.refresh();
       } else {
         toast.error(res.error ?? "Failed");

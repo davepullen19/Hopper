@@ -1,3 +1,5 @@
+import { TankCleaning } from "@/components/tank-cleaning";
+import { requireWebUser } from "@/lib/auth";
 import Link from "next/link";
 import {
   FlaskConical,
@@ -7,6 +9,8 @@ import {
 } from "lucide-react";
 
 import { prisma } from "@/lib/db";
+import { orderStock } from "@/lib/order-stock";
+import { ACTIVE_BATCH_STATUSES } from "@/lib/batches";
 import { PageHeader } from "@/components/page-header";
 import { StatCard } from "@/components/stat-card";
 import {
@@ -24,59 +28,138 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { BatchStatusBadge, MovementTypeBadge } from "@/components/status-badge";
+import { BatchStatusBadge, MovementTypeBadge, OrderStatusBadge } from "@/components/status-badge";
 import { formatDateTime, formatNumber } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
-const ACTIVE_BATCH_STATUSES = [
-  "PLANNED",
-  "BREWED",
-  "FERMENTING",
-  "CONDITIONING",
-] as const;
-
 export default async function DashboardPage() {
+  const { companyId } = await requireWebUser();
   const [
     activeBatches,
     lowStock,
     finishedGoods,
-    awaitingOrders,
+    openOrders,
+    tanks,
     recentMovements,
   ] = await Promise.all([
     prisma.batch.findMany({
-      where: { status: { in: [...ACTIVE_BATCH_STATUSES] } },
+      where: { companyId, status: { in: ACTIVE_BATCH_STATUSES } },
       orderBy: { createdAt: "desc" },
-      include: { product: true },
     }),
     prisma.$queryRaw<
       { id: string; name: string; currentQuantity: number; reorderThreshold: number; unitOfMeasure: string }[]
     >`SELECT id, name, "currentQuantity", "reorderThreshold", "unitOfMeasure"
        FROM "InventoryItem"
-       WHERE "reorderThreshold" > 0 AND "currentQuantity" <= "reorderThreshold"
+       WHERE "companyId" = ${companyId} AND "reorderThreshold" > 0 AND "currentQuantity" <= "reorderThreshold"
        ORDER BY ("currentQuantity" - "reorderThreshold") ASC`,
     prisma.inventoryItem.findMany({
-      where: { type: "FINISHED_GOODS", currentQuantity: { gt: 0 } },
+      where: { companyId, type: "FINISHED_GOODS", currentQuantity: { gt: 0 } },
       orderBy: { currentQuantity: "desc" },
     }),
     prisma.order.findMany({
-      where: { status: { in: ["DRAFT", "CONFIRMED"] } },
+      where: { companyId, status: { in: ["DRAFT", "CONFIRMED", "ALLOCATED"] } },
       include: { customer: true, lineItems: true },
       orderBy: { createdAt: "desc" },
     }),
+    prisma.tank.findMany({ where: { companyId }, orderBy: { code: "asc" } }),
     prisma.stockMovement.findMany({
+      where: { companyId },
       take: 10,
       orderBy: { createdAt: "desc" },
       include: { inventoryItem: true },
     }),
   ]);
 
+  const now = new Date();
+  const today = dateKey(now);
+  const upcomingEnd = dateKey(new Date(now.getTime() + 14 * 86_400_000));
+  const tanksByCode = new Map(tanks.map((tank) => [tank.code, tank]));
+  const available = new Map(finishedGoods.flatMap((item) =>
+    item.productId ? [[item.productId, item.currentQuantity] as const] : []
+  ));
+  const orders = openOrders.map((order) => ({
+    ...order,
+    shortUnits: order.status === "CONFIRMED"
+      ? orderStock(order.lineItems, available).totals.awaitingStock
+      : 0,
+  }));
+  const work: WorkItem[] = [];
+
+  for (const batch of activeBatches) {
+    const tank = tanksByCode.get(batch.vessel?.trim().toUpperCase() ?? "");
+    const tankIssue = tank?.inService === false ? "Tank out of service" :
+      tank?.cleaningDueAt && !tank.paaCompletedAt ? "Tank needs cleaning" : undefined;
+    const name = [batch.code, batch.name, batch.vessel].filter(Boolean).join(" · ");
+    const href = `/batches/${batch.id}`;
+    if (batch.status === "PLANNED" && batch.brewDate) {
+      work.push({ kind: "Brew", date: dateKey(batch.brewDate), name, href, action: "Open batch", issue: tankIssue });
+    }
+    if (batch.plannedPackageDate) {
+      work.push({ kind: "Package", date: dateKey(batch.plannedPackageDate), name, href, action: "Open batch", issue: tankIssue });
+    }
+  }
+
+  for (const order of orders) {
+    if (order.status === "DRAFT" || !order.requestedDeliveryDate) continue;
+    work.push({
+      kind: "Delivery",
+      date: dateKey(order.requestedDeliveryDate),
+      name: `${order.orderNumber} · ${order.customer.name}`,
+      href: `/orders/${order.id}`,
+      action: "Open order",
+      issue: order.shortUnits > 0 ? `${order.shortUnits} units short` : undefined,
+    });
+  }
+
+  work.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
+  const due = work.filter((item) => item.date <= today);
+  const upcoming = work.filter((item) => item.date > today && item.date <= upcomingEnd);
+  const undatedShortages = orders.filter((order) => order.shortUnits > 0 && !order.requestedDeliveryDate);
+  const unavailableTanks = tanks.filter((tank) => !tank.inService || (tank.cleaningDueAt && !tank.paaCompletedAt));
+  const tankOccupants = new Map<string, typeof activeBatches>();
+  for (const batch of activeBatches) {
+    if (batch.status === "PLANNED" || !batch.vessel?.trim()) continue;
+    const code = batch.vessel.trim().toUpperCase();
+    const occupants = tankOccupants.get(code) ?? [];
+    occupants.push(batch);
+    tankOccupants.set(code, occupants);
+  }
+
   return (
     <div>
       <PageHeader
         title="Dashboard"
-        description="Production & inventory at a glance."
+        description="Scheduled production, deliveries, and stock."
       />
+
+      {(undatedShortages.length > 0 || unavailableTanks.length > 0) && (
+        <Card className="mb-4">
+          <CardHeader><CardTitle>Needs attention</CardTitle></CardHeader>
+          <CardContent>
+            <ul className="space-y-2 text-sm">
+              {undatedShortages.map((order) => (
+                <li key={order.id}>
+                  <Link className="font-medium underline underline-offset-4" href={`/orders/${order.id}`}>{order.orderNumber}</Link>
+                  <span className="text-muted-foreground"> · {order.customer.name} · </span>
+                  <Badge variant="warning">{order.shortUnits} units short</Badge>
+                </li>
+              ))}
+              {unavailableTanks.map((tank) => (
+                <li key={tank.code}>
+                  <Link className="font-medium underline underline-offset-4" href="#tanks">{tank.name} ({tank.code})</Link>
+                  <span className="text-muted-foreground"> · {[!tank.inService && "Out of service", tank.cleaningDueAt && !tank.paaCompletedAt && "Needs cleaning"].filter(Boolean).join(" · ")}</span>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
+
+      <div className="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <WorkQueue title="Today and overdue" items={due} today={today} empty="No brewing, packaging, or deliveries due." />
+        <WorkQueue title="Upcoming · next 14 days" items={upcoming} today={today} empty="No brewing, packaging, or deliveries scheduled." />
+      </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
@@ -100,8 +183,8 @@ export default async function DashboardPage() {
           accent="success"
         />
         <StatCard
-          label="Orders awaiting stock"
-          value={awaitingOrders.length}
+          label="Open orders"
+          value={orders.length}
           icon={ShoppingCart}
           href="/orders"
         />
@@ -122,6 +205,7 @@ export default async function DashboardPage() {
                     <TableHead>Code</TableHead>
                     <TableHead>Name</TableHead>
                     <TableHead>Status</TableHead>
+                    <TableHead>Tank</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -136,6 +220,7 @@ export default async function DashboardPage() {
                       <TableCell>
                         <BatchStatusBadge status={b.status} />
                       </TableCell>
+                      <TableCell>{b.vessel || "—"}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -156,14 +241,16 @@ export default async function DashboardPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Item</TableHead>
-                    <TableHead className="text-right">On hand</TableHead>
+                    <TableHead className="text-right">Available</TableHead>
                     <TableHead className="text-right">Reorder at</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {lowStock.map((i) => (
                     <TableRow key={i.id}>
-                      <TableCell className="font-medium">{i.name}</TableCell>
+                      <TableCell className="font-medium">
+                        <Link className="hover:underline" href={`/inventory?item=${encodeURIComponent(i.id)}`}>{i.name}</Link>
+                      </TableCell>
                       <TableCell className="text-right">
                         {formatNumber(i.currentQuantity)} {i.unitOfMeasure}
                       </TableCell>
@@ -210,10 +297,10 @@ export default async function DashboardPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Orders awaiting stock</CardTitle>
+            <CardTitle>Open orders</CardTitle>
           </CardHeader>
           <CardContent>
-            {awaitingOrders.length === 0 ? (
+            {orders.length === 0 ? (
               <Empty>No open orders.</Empty>
             ) : (
               <Table>
@@ -221,11 +308,13 @@ export default async function DashboardPage() {
                   <TableRow>
                     <TableHead>Order</TableHead>
                     <TableHead>Customer</TableHead>
-                    <TableHead className="text-right">Lines</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Delivery</TableHead>
+                    <TableHead>Stock</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {awaitingOrders.map((o) => (
+                  {orders.map((o) => (
                     <TableRow key={o.id}>
                       <TableCell className="font-medium">
                         <Link href={`/orders/${o.id}`} className="hover:underline">
@@ -233,8 +322,12 @@ export default async function DashboardPage() {
                         </Link>
                       </TableCell>
                       <TableCell>{o.customer.name}</TableCell>
-                      <TableCell className="text-right">
-                        {o.lineItems.length}
+                      <TableCell><OrderStatusBadge status={o.status} /></TableCell>
+                      <TableCell>{o.requestedDeliveryDate ? dateKey(o.requestedDeliveryDate) : "—"}</TableCell>
+                      <TableCell>
+                        {o.shortUnits > 0 ? (
+                          <Badge variant="warning">{o.shortUnits} units short</Badge>
+                        ) : o.status === "CONFIRMED" ? "Stock available" : "—"}
                       </TableCell>
                     </TableRow>
                   ))}
@@ -244,6 +337,51 @@ export default async function DashboardPage() {
           </CardContent>
         </Card>
       </div>
+
+      <Card id="tanks" className="mt-6">
+        <CardHeader>
+          <CardTitle>Tanks</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {tanks.length === 0 ? <Empty>No tanks registered.</Empty> : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Tank</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Active batch</TableHead>
+                  <TableHead>Cleaning</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {tanks.map((tank) => {
+                  const occupants = tankOccupants.get(tank.code) ?? [];
+                  return (
+                    <TableRow key={tank.code}>
+                      <TableCell className="font-medium">{tank.name} ({tank.code})</TableCell>
+                      <TableCell>
+                        {!tank.inService ? <Badge variant="warning">Out of service</Badge> : tank.cleaningDueAt && !tank.paaCompletedAt ? <Badge variant="warning">Needs cleaning</Badge> : occupants.length > 0 ? "Occupied" : "No active batch"}
+                      </TableCell>
+                      <TableCell>
+                        {occupants.map((batch) => (
+                          <div key={batch.id}>
+                            <Link className="hover:underline" href={`/batches/${batch.id}`}>{batch.code}</Link>
+                            {batch.brewDate && <span className="text-muted-foreground"> · brewed {dateKey(batch.brewDate)}</span>}
+                          </div>
+                        ))}
+                        {occupants.length === 0 && "—"}
+                      </TableCell>
+                      <TableCell>
+                        {tank.cleaningDueAt ? <TankCleaning code={tank.code} cycle={tank.cleaningDueAt.toISOString()} causticDone={!!tank.causticCompletedAt} paaDone={!!tank.paaCompletedAt} /> : "—"}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
 
       <Card className="mt-6">
         <CardHeader>
@@ -298,5 +436,45 @@ export default async function DashboardPage() {
 function Empty({ children }: { children: React.ReactNode }) {
   return (
     <p className="py-6 text-center text-sm text-muted-foreground">{children}</p>
+  );
+}
+
+type WorkItem = {
+  kind: string;
+  date: string;
+  name: string;
+  href: string;
+  action: string;
+  issue?: string;
+};
+
+function dateKey(date: Date) {
+  return date.toISOString().slice(0, 10);
+}
+
+function WorkQueue({ title, items, today, empty }: { title: string; items: WorkItem[]; today: string; empty: string }) {
+  return (
+    <Card>
+      <CardHeader><CardTitle>{title}</CardTitle></CardHeader>
+      <CardContent>
+        {items.length === 0 ? <Empty>{empty}</Empty> : (
+          <ul className="divide-y">
+            {items.map((item) => (
+              <li key={`${item.kind}-${item.href}`} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                <div>
+                  <div className="text-sm font-medium">{item.name}</div>
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <span>{item.kind} · {item.date}</span>
+                    {item.date < today && <Badge variant="warning">Overdue</Badge>}
+                    {item.issue && <Badge variant="warning">{item.issue}</Badge>}
+                  </div>
+                </div>
+                <Link className="text-sm font-medium underline underline-offset-4" href={item.href}>{item.action}</Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
   );
 }

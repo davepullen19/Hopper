@@ -28,7 +28,7 @@ export function SignInForm({ from }: { from?: string }) {
     if (res.ok) {
       toast.success("Signed in");
       // Full navigation so middleware + layout pick up the new session.
-      window.location.assign(from && from.startsWith("/") ? from : "/");
+      window.location.assign(from && /^\/(?![\/\\])/.test(from) ? from : "/");
     } else {
       toast.error(res.error ?? "Sign in failed");
     }

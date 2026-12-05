@@ -18,24 +18,19 @@ import {
 
 const NOT_AUTHORISED = "You don't have permission to do that.";
 
-function revalidateSettings() {
-  revalidatePath("/settings");
-}
-
 // ---------- Company ----------
 
 export async function saveCompany(
-  id: string | null,
   input: unknown
 ): Promise<ActionResult<string>> {
+  const admin = await requireAdmin();
+  if (!admin) return { ok: false, error: NOT_AUTHORISED };
   const parsed = companySchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
   try {
-    const company = id
-      ? await prisma.company.update({ where: { id }, data: parsed.data })
-      : await prisma.company.create({ data: parsed.data });
-    revalidateSettings();
+    const company = await prisma.company.update({ where: { id: admin.companyId }, data: parsed.data });
+    revalidatePath("/", "layout");
     return { ok: true, data: company.id };
   } catch (e) {
     return { ok: false, error: toErrorMessage(e) };
@@ -45,16 +40,18 @@ export async function saveCompany(
 // ---------- Users ----------
 
 export async function createUser(input: unknown): Promise<ActionResult> {
-  if (!(await requireAdmin())) return { ok: false, error: NOT_AUTHORISED };
+  const admin = await requireAdmin();
+  if (!admin) return { ok: false, error: NOT_AUTHORISED };
   const parsed = userSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
-  const { companyId, ...rest } = parsed.data;
+  const { name, email, role } = parsed.data;
+  if (role === "OWNER" && admin.role !== "OWNER") return { ok: false, error: NOT_AUTHORISED };
   try {
     await prisma.user.create({
-      data: { ...rest, companyId: companyId || null },
+      data: { name, email: email.toLowerCase(), role, companyId: admin.companyId },
     });
-    revalidateSettings();
+    revalidatePath("/users");
     return { ok: true };
   } catch (e) {
     return { ok: false, error: toErrorMessage(e, "A user with that email already exists") };
@@ -65,17 +62,20 @@ export async function updateUser(
   id: string,
   input: unknown
 ): Promise<ActionResult> {
-  if (!(await requireAdmin())) return { ok: false, error: NOT_AUTHORISED };
+  const admin = await requireAdmin();
+  if (!admin) return { ok: false, error: NOT_AUTHORISED };
   const parsed = userSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
-  const { companyId, ...rest } = parsed.data;
+  const { name, email, role } = parsed.data;
+  if (role === "OWNER" && admin.role !== "OWNER") return { ok: false, error: NOT_AUTHORISED };
+  if (id === admin.id && role !== admin.role) return { ok: false, error: "You cannot change your own role." };
   try {
     await prisma.user.update({
-      where: { id },
-      data: { ...rest, companyId: companyId || null },
+      where: { id, companyId: admin.companyId, ...(admin.role === "OWNER" ? {} : { role: { not: "OWNER" } }) },
+      data: { name, email: email.toLowerCase(), role },
     });
-    revalidateSettings();
+    revalidatePath("/users");
     return { ok: true };
   } catch (e) {
     return { ok: false, error: toErrorMessage(e, "A user with that email already exists") };
@@ -88,8 +88,8 @@ export async function deleteUser(id: string): Promise<ActionResult> {
   if (admin.id === id)
     return { ok: false, error: "You can't remove your own account." };
   try {
-    await prisma.user.delete({ where: { id } });
-    revalidateSettings();
+    await prisma.user.delete({ where: { id, companyId: admin.companyId, ...(admin.role === "OWNER" ? {} : { role: { not: "OWNER" } }) } });
+    revalidatePath("/users");
     return { ok: true };
   } catch (e) {
     return { ok: false, error: toErrorMessage(e) };
@@ -103,16 +103,17 @@ export async function setUserPassword(
   userId: string,
   input: unknown
 ): Promise<ActionResult> {
-  if (!(await requireAdmin())) return { ok: false, error: NOT_AUTHORISED };
+  const admin = await requireAdmin();
+  if (!admin) return { ok: false, error: NOT_AUTHORISED };
   const parsed = setPasswordSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
   try {
     await prisma.user.update({
-      where: { id: userId },
+      where: { id: userId, companyId: admin.companyId, ...(admin.role === "OWNER" ? {} : { role: { not: "OWNER" } }) },
       data: { passwordHash: await hashPassword(parsed.data.password) },
     });
-    revalidateSettings();
+    revalidatePath("/users");
     return { ok: true };
   } catch (e) {
     return { ok: false, error: toErrorMessage(e) };

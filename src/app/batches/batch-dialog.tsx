@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
@@ -23,7 +24,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { batchSchema, type BatchInput } from "@/lib/validations";
+import { batchSchema, newBatchSchema, type NewBatchInput } from "@/lib/validations";
 import { createBatch, updateBatch } from "@/app/actions/batches";
 
 export type RecipeOption = {
@@ -43,6 +44,7 @@ export type BatchDefaults = {
   plannedVolume: number;
   vessel: string | null;
   brewDate: Date | null;
+  plannedPackageDate: Date | null;
   notes: string | null;
 };
 
@@ -53,27 +55,33 @@ function toDateInput(d: Date | null | undefined) {
 
 export function BatchDialog({
   batch,
+  nextBatchCode,
   recipes,
   products,
   open,
   onOpenChange,
 }: {
   batch?: BatchDefaults;
+  nextBatchCode?: string | null;
   recipes: RecipeOption[];
   products: ProductOption[];
   open: boolean;
   onOpenChange: (o: boolean) => void;
 }) {
   const router = useRouter();
+  const [overridingCode, setOverridingCode] = useState(false);
+  const displayedCode = batch?.code ?? nextBatchCode ?? "";
   const {
     register,
     handleSubmit,
     setValue,
+    setError,
+    clearErrors,
     watch,
     reset,
     formState: { errors, isSubmitting },
-  } = useForm<BatchInput>({
-    resolver: zodResolver(batchSchema),
+  } = useForm<NewBatchInput>({
+    resolver: zodResolver(batch ? batchSchema : newBatchSchema),
     defaultValues: {
       code: batch?.code ?? "",
       name: batch?.name ?? "",
@@ -82,6 +90,7 @@ export function BatchDialog({
       plannedVolume: batch?.plannedVolume ?? 0,
       vessel: batch?.vessel ?? "",
       brewDate: toDateInput(batch?.brewDate),
+      plannedPackageDate: toDateInput(batch?.plannedPackageDate),
       notes: batch?.notes ?? "",
     },
   });
@@ -97,14 +106,27 @@ export function BatchDialog({
     }
   }
 
-  async function onSubmit(values: BatchInput) {
+  function changeOpen(next: boolean) {
+    if (!next) {
+      setOverridingCode(false);
+      clearErrors("code");
+      setValue("code", batch?.code ?? "");
+    }
+    onOpenChange(next);
+  }
+
+  async function onSubmit(values: NewBatchInput) {
+    if (overridingCode && !values.code) {
+      setError("code", { message: "Enter a batch code." });
+      return;
+    }
     const res = batch
       ? await updateBatch(batch.id, values)
       : await createBatch(values);
     if (res.ok) {
       toast.success(batch ? "Batch updated" : "Batch created");
       reset();
-      onOpenChange(false);
+      changeOpen(false);
       router.refresh();
     } else {
       toast.error(res.error ?? "Failed");
@@ -112,16 +134,34 @@ export function BatchDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={changeOpen}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle>{batch ? "Edit batch" : "New batch"}</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Batch code" required error={errors.code?.message}>
-              <Input {...register("code")} placeholder="B-2026-014" />
-            </Field>
+            <div className="space-y-2">
+              <Field label="Batch code" required={overridingCode} error={errors.code?.message}>
+                {overridingCode ? (
+                  <Input aria-label="Batch code" key="manual" {...register("code")} />
+                ) : (
+                  <Input aria-label="Batch code" key="locked" value={displayedCode} readOnly placeholder="Set a prefix or override" />
+                )}
+              </Field>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setValue("code", overridingCode ? batch?.code ?? "" : displayedCode);
+                  clearErrors("code");
+                  setOverridingCode(!overridingCode);
+                }}
+              >
+                {overridingCode ? (batch ? "Keep existing code" : "Use automatic code") : "Override"}
+              </Button>
+            </div>
             <Field label="Name" required error={errors.name?.message}>
               <Input {...register("name")} placeholder="Hazy Pale #14" />
             </Field>
@@ -181,6 +221,9 @@ export function BatchDialog({
           <Field label="Brew date" error={errors.brewDate?.message}>
             <Input type="date" {...register("brewDate")} />
           </Field>
+          <Field label="Planned packaging date" error={errors.plannedPackageDate?.message}>
+            <Input type="date" {...register("plannedPackageDate")} />
+          </Field>
           <Field label="Notes" error={errors.notes?.message}>
             <Textarea {...register("notes")} rows={2} />
           </Field>
@@ -188,7 +231,7 @@ export function BatchDialog({
             <Button
               type="button"
               variant="outline"
-              onClick={() => onOpenChange(false)}
+              onClick={() => changeOpen(false)}
             >
               Cancel
             </Button>

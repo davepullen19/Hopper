@@ -1,3 +1,4 @@
+import { requireWebUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { PageHeader } from "@/components/page-header";
 import { RecipesClient } from "./recipes-client";
@@ -5,8 +6,10 @@ import { RecipesClient } from "./recipes-client";
 export const dynamic = "force-dynamic";
 
 export default async function RecipesPage() {
+  const { companyId } = await requireWebUser();
   const [recipes, products, inventoryItems] = await Promise.all([
     prisma.recipe.findMany({
+      where: { companyId },
       orderBy: { name: "asc" },
       include: {
         product: { select: { name: true } },
@@ -16,12 +19,12 @@ export default async function RecipesPage() {
       },
     }),
     prisma.product.findMany({
-      where: { active: true },
+      where: { companyId, active: true },
       orderBy: { name: "asc" },
       select: { id: true, name: true },
     }),
     prisma.inventoryItem.findMany({
-      where: { type: { in: ["RAW", "PACKAGING"] } },
+      where: { companyId, type: { in: ["RAW", "PACKAGING"] } },
       orderBy: { name: "asc" },
       select: { id: true, name: true, unitOfMeasure: true },
     }),

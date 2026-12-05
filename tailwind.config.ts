@@ -55,6 +55,8 @@ const config: Config = {
         sm: "calc(var(--radius) - 4px)",
       },
       keyframes: {
+        "dialog-in": { from: { opacity: "0" }, to: { opacity: "1" } },
+        "dialog-out": { from: { opacity: "1" }, to: { opacity: "0" } },
         "accordion-down": {
           from: { height: "0" },
           to: { height: "var(--radix-accordion-content-height)" },
@@ -65,6 +67,8 @@ const config: Config = {
         },
       },
       animation: {
+        "dialog-in": "dialog-in 150ms ease-out",
+        "dialog-out": "dialog-out 120ms ease-in",
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",
       },

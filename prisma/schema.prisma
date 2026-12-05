@@ -76,18 +76,19 @@ enum UserRole {
 // ---------- Models ----------
 
 model Product {
-  id          String      @id @default(cuid())
-  name        String
-  style       String
-  sku         String      @unique
-  packageType PackageType
-  unitSize    String // e.g. "330ml can", "50L keg", "pint"
-  price       Float? // sell price per unit (e.g. GBP)
+  companyId      String
+  id             String      @id @default(cuid())
+  name           String
+  style          String
+  sku            String
+  packageType    PackageType
+  unitSize       String // e.g. "330ml can", "50L keg", "pint"
+  price          Float? // sell price per unit (e.g. GBP)
   abv            Float? // alcohol by volume, % (for duty)
   taxableVolumeL Float? // litres of beer per unit charged for duty (e.g. 0.5, 39.5)
-  active      Boolean     @default(true)
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
+  active         Boolean     @default(true)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
 
   recipes        Recipe[]
   batches        Batch[]
@@ -96,24 +97,33 @@ model Product {
   // Finished-goods inventory record that this product packages into.
   inventoryItem  InventoryItem?
 
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, sku])
   @@index([active])
 }
 
 model Recipe {
-  id               String   @id @default(cuid())
-  name             String
-  productId        String?
+  companyId         String
+  id                String   @id @default(cuid())
+  name              String
+  productId         String?
   targetBatchVolume Float // liters
-  notes            String?
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  notes             String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
   product     Product?           @relation(fields: [productId], references: [id], onDelete: SetNull)
   ingredients RecipeIngredient[]
   batches     Batch[]
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@index([companyId])
 }
 
 model RecipeIngredient {
+  companyId       String
   id              String  @id @default(cuid())
   recipeId        String
   inventoryItemId String
@@ -123,33 +133,41 @@ model RecipeIngredient {
   recipe        Recipe        @relation(fields: [recipeId], references: [id], onDelete: Cascade)
   inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Restrict)
 
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
   @@unique([recipeId, inventoryItemId])
+  @@index([companyId])
 }
 
 model InventoryItem {
-  id                String        @id @default(cuid())
-  name              String
-  type              InventoryType
-  category          String
-  unitOfMeasure     String // e.g. "kg", "L", "units"
-  currentQuantity   Float         @default(0)
-  reorderThreshold  Float         @default(0)
-  supplier          String?
+  companyId        String
+  id               String        @id @default(cuid())
+  name             String
+  type             InventoryType
+  category         String
+  unitOfMeasure    String // e.g. "kg", "L", "units"
+  currentQuantity  Float         @default(0)
+  reorderThreshold Float         @default(0)
+  supplier         String?
   // Only set for FINISHED_GOODS items: the product they represent.
-  productId         String?       @unique
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
+  productId        String?       @unique
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
 
   product           Product?           @relation(fields: [productId], references: [id], onDelete: SetNull)
   movements         StockMovement[]
   recipeIngredients RecipeIngredient[]
 
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
   @@index([type])
+  @@index([companyId])
 }
 
 // Immutable ledger. `quantity` is a SIGNED delta applied to the item's currentQuantity.
 // Sum of all movement quantities for an item == its currentQuantity.
 model StockMovement {
+  companyId       String
   id              String       @id @default(cuid())
   inventoryItemId String
   type            MovementType
@@ -162,16 +180,23 @@ model StockMovement {
   inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
   batch         Batch?        @relation(fields: [batchId], references: [id], onDelete: SetNull)
   order         Order?        @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  dispatchLots  DispatchLot[]
+  containers    Container[]
+  containerEvents ContainerEvent[]
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
 
   @@index([inventoryItemId])
   @@index([batchId])
   @@index([orderId])
   @@index([createdAt])
+  @@index([companyId])
 }
 
 model Batch {
+  companyId     String
   id            String      @id @default(cuid())
-  code          String      @unique
+  code          String
   name          String
   recipeId      String?
   productId     String?
@@ -180,7 +205,10 @@ model Batch {
   status        BatchStatus @default(PLANNED)
   vessel        String?
   brewDate      DateTime?
+  plannedPackageDate DateTime?
   packageDate   DateTime?
+  packagingTargets Json?
+  emptiedAt DateTime?
   notes         String?
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
@@ -191,12 +219,31 @@ model Batch {
   movements   StockMovement[]
   dutyRecords DutyRecord[]
 
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, code])
   @@index([status])
+}
+
+model Tank {
+  companyId String
+  code      String
+  name      String
+  capacityL Float
+  inService Boolean @default(true)
+  cleaningDueAt DateTime?
+  causticCompletedAt DateTime?
+  paaCompletedAt DateTime?
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@id([companyId, code])
 }
 
 // Immutable duty ledger. One row per duty point (a batch packaged into a product).
 // Rate + relief are snapshotted at the duty point because HMRC rates change.
 model DutyRecord {
+  companyId      String
   id             String   @id @default(cuid())
   dutyPointDate  DateTime @default(now())
   productId      String
@@ -216,13 +263,17 @@ model DutyRecord {
   product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
   batch   Batch?  @relation(fields: [batchId], references: [id], onDelete: SetNull)
 
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
   @@index([dutyPointDate])
   @@index([productId])
   @@index([batchId])
+  @@index([companyId])
 }
 
 // Immutable batch ledger.
 model BatchEvent {
+  companyId String
   id        String         @id @default(cuid())
   batchId   String
   type      BatchEventType
@@ -232,11 +283,15 @@ model BatchEvent {
 
   batch Batch @relation(fields: [batchId], references: [id], onDelete: Cascade)
 
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
   @@index([batchId])
   @@index([createdAt])
+  @@index([companyId])
 }
 
 model Customer {
+  companyId   String
   id          String   @id @default(cuid())
   name        String
   contactName String?
@@ -248,26 +303,37 @@ model Customer {
   updatedAt   DateTime @updatedAt
 
   orders Order[]
+  leads  Lead[]
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@index([companyId])
 }
 
 model Order {
-  id                   String      @id @default(cuid())
-  orderNumber          String      @unique
-  customerId           String
-  status               OrderStatus @default(DRAFT)
+  companyId             String
+  id                    String      @id @default(cuid())
+  orderNumber           String
+  customerId            String
+  status                OrderStatus @default(DRAFT)
   requestedDeliveryDate DateTime?
-  notes                String?
-  createdAt            DateTime    @default(now())
-  updatedAt            DateTime    @updatedAt
+  notes                 String?
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
 
-  customer  Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  lineItems OrderLineItem[]
-  movements StockMovement[]
+  customer     Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  lineItems    OrderLineItem[]
+  movements    StockMovement[]
+  dispatchLots DispatchLot[]
 
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, orderNumber])
   @@index([status])
 }
 
 model OrderLineItem {
+  companyId         String
   id                String @id @default(cuid())
   orderId           String
   productId         String
@@ -276,9 +342,32 @@ model OrderLineItem {
 
   order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
   product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@index([companyId])
 }
 
-// The brewery's own profile. Single-tenant: typically one row.
+model DispatchLot {
+  companyId String
+  id        String   @id
+  orderId   String
+  lotId     String
+  quantity  Int
+  createdAt DateTime @default(now())
+
+  order Order         @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  lot   StockMovement @relation(fields: [lotId], references: [id], onDelete: Restrict)
+  containerEvent ContainerEvent?
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@index([lotId])
+  @@index([companyId])
+}
+
+// A brewery workspace and its team.
 model Company {
   id                     String   @id @default(cuid())
   name                   String
@@ -290,21 +379,166 @@ model Company {
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
 
-  users User[]
+  legacyTankLabels Boolean @default(false)
+
+  users             User[]
+  products          Product[]
+  recipes           Recipe[]
+  recipeIngredients RecipeIngredient[]
+  inventoryItems    InventoryItem[]
+  stockMovements    StockMovement[]
+  batches           Batch[]
+  tanks             Tank[]
+  dutyRecords       DutyRecord[]
+  batchEvents       BatchEvent[]
+  customers         Customer[]
+  orders            Order[]
+  orderLineItems    OrderLineItem[]
+  dispatchLots      DispatchLot[]
+  containers        Container[]
+  leads             Lead[]
+  codeSettings      BreweryCodeSettings?
+  codeSequences     BreweryCodeSequence[]
 }
 
-// Team member profile. Not an auth/login record — just a profile.
+// Login and role within one brewery workspace.
 model User {
   id           String   @id @default(cuid())
   email        String   @unique
   name         String
   role         UserRole @default(VIEWER)
   passwordHash String? // bcrypt; null = cannot sign in yet
-  companyId    String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  companyId    String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
-  company Company? @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  assignedLeads    Lead[]
+  leadActivities   LeadActivity[]
 
   @@index([companyId])
+}
+
+model BreweryCodeSettings {
+  companyId   String  @id
+  batchPrefix String?
+  tankPrefix  String?
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+}
+
+model BreweryCodeSequence {
+  companyId  String
+  key        String
+  lastNumber Int
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@id([companyId, key])
+}
+
+enum ContainerStatus {
+  EMPTY
+  FILLED
+  IN_TRADE
+}
+
+enum ContainerEventType {
+  FILLED
+  DISPATCHED
+  RETURNED
+}
+
+model Container {
+  id          String          @id @default(cuid())
+  companyId   String
+  code        String
+  packageType PackageType
+  status      ContainerStatus @default(EMPTY)
+  lotId       String?
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  lot StockMovement? @relation(fields: [lotId], references: [id], onDelete: Restrict)
+  events ContainerEvent[]
+
+  @@unique([companyId, code])
+  @@index([companyId, status])
+  @@index([lotId, status])
+}
+
+model ContainerEvent {
+  id          String             @id @default(cuid())
+  containerId String
+  type        ContainerEventType
+  lotId       String
+  dispatchId  String?            @unique
+  createdAt   DateTime           @default(now())
+
+  container Container @relation(fields: [containerId], references: [id], onDelete: Restrict)
+  lot StockMovement @relation(fields: [lotId], references: [id], onDelete: Restrict)
+  dispatch DispatchLot? @relation(fields: [dispatchId], references: [id], onDelete: Restrict)
+
+  @@index([containerId, createdAt])
+  @@index([lotId, type])
+}
+
+enum LeadStage {
+  PROSPECT
+  CONTACTED
+  AWAITING_FIRST_ORDER
+  WON
+  CLOSED
+}
+
+enum LeadActivityType {
+  VISIT
+  CALL
+  EMAIL
+  SAMPLE
+  NOTE
+}
+
+model Lead {
+  id                   String    @id @default(cuid())
+  companyId            String
+  name                 String
+  contactName          String?
+  email                String?
+  organisationEmail    String?
+  phone                String?
+  address              String?
+  preferredContactTime String?
+  notes                String?
+  stage                LeadStage @default(PROSPECT)
+  ownerId              String?
+  nextAction           String?
+  nextDueDate          DateTime? @db.Date
+  customerId           String?
+  sourceRef            String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  company    Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  owner      User?          @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  customer   Customer?      @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  activities LeadActivity[]
+
+  @@unique([companyId, sourceRef])
+  @@index([companyId, stage, nextDueDate])
+}
+
+model LeadActivity {
+  id         String           @id @default(cuid())
+  leadId     String
+  authorId   String?
+  type       LeadActivityType
+  notes      String
+  occurredOn DateTime         @db.Date
+  createdAt  DateTime         @default(now())
+
+  lead   Lead  @relation(fields: [leadId], references: [id], onDelete: Restrict)
+  author User? @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([leadId, occurredOn])
 }

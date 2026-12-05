@@ -1,3 +1,5 @@
+import { cache } from "react";
+import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/db";
@@ -18,6 +20,17 @@ export async function verifyPassword(password: string, hash: string) {
   return bcrypt.compare(password, hash);
 }
 
+export async function authenticateCredentials(email: string, password: string) {
+  const user = await prisma.user.findUnique({
+    where: { email: email.toLowerCase() },
+    select: { id: true, name: true, email: true, role: true, passwordHash: true, company: { select: { name: true } } },
+  });
+  if (!user?.passwordHash || !(await verifyPassword(password, user.passwordHash))) {
+    return null;
+  }
+  return { id: user.id, name: user.name, email: user.email, role: user.role, company: user.company };
+}
+
 // ---- cookie helpers (server actions / route handlers) ----
 export async function setSessionCookie(userId: string) {
   const token = await createSessionToken(userId);
@@ -35,7 +48,7 @@ export async function clearSessionCookie() {
 }
 
 /** Current signed-in user (server components / actions). Null if not signed in. */
-export async function getCurrentUser() {
+export const getCurrentUser = cache(async () => {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return null;
   const session = await verifySessionToken(token);
@@ -47,9 +60,16 @@ export async function getCurrentUser() {
       name: true,
       email: true,
       role: true,
+      companyId: true,
       company: { select: { name: true } },
     },
   });
+});
+
+export async function requireWebUser() {
+  const user = await getCurrentUser();
+  if (!user) redirect("/sign-in");
+  return user;
 }
 
 export type CurrentUser = Awaited<ReturnType<typeof getCurrentUser>>;

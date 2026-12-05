@@ -17,27 +17,24 @@ async function main() {
   const companyName = "Macintosh Ales";
   const ownerEmail = "dpullen19@gmail.com";
 
-  // Find-or-create the company (name isn't unique, so we look it up first).
-  let company = await prisma.company.findFirst({ where: { name: companyName } });
-  if (!company) {
-    company = await prisma.company.create({
-      data: { name: companyName, email: ownerEmail },
-    });
-    console.log(`Created company: ${company.name}`);
-  } else {
-    console.log(`Company already exists: ${company.name}`);
-  }
-
-  // Upsert the owner by unique email — won't duplicate or wipe.
   const existing = await prisma.user.findUnique({
     where: { email: ownerEmail },
+    include: { company: true },
   });
+  if (existing && (existing.company.name !== companyName || existing.role !== "OWNER")) {
+    throw new Error("The seed email is already in use. Existing brewery memberships and roles were preserved.");
+  }
+
+  const company = existing?.company
+    ?? await prisma.company.findFirst({ where: { name: companyName, email: ownerEmail } })
+    ?? await prisma.company.create({ data: { name: companyName, email: ownerEmail } });
+
   const passwordHash =
     existing?.passwordHash ?? (await bcrypt.hash(DEFAULT_PASSWORD, 10));
 
   const user = await prisma.user.upsert({
     where: { email: ownerEmail },
-    update: { name: "Dave Pullen", role: "OWNER", companyId: company.id, passwordHash },
+    update: { passwordHash },
     create: {
       name: "Dave Pullen",
       email: ownerEmail,

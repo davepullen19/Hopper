@@ -1,4 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { getCurrentUser } from "@/lib/auth";
 import { SignInForm } from "./sign-in-form";
 
 export const dynamic = "force-dynamic";
@@ -11,6 +14,7 @@ export default async function SignInPage({
 }: {
   searchParams: Promise<{ from?: string }>;
 }) {
+  if (await getCurrentUser()) redirect("/");
   const { from } = await searchParams;
 
   return (
@@ -24,6 +28,9 @@ export default async function SignInPage({
           <h1 className="text-2xl font-semibold text-white">Hopper</h1>
         </div>
         <SignInForm from={from} />
+        <Link className="mt-5 block text-center text-sm font-medium text-white underline" href="/sign-up">
+          Set up a new brewery
+        </Link>
       </div>
     </div>
   );

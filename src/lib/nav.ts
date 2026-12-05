@@ -3,9 +3,11 @@ import {
   Beer,
   ClipboardList,
   Boxes,
+  Package,
   ArrowLeftRight,
   FlaskConical,
   Users,
+  UserRoundPlus,
   ShoppingCart,
   Landmark,
   Settings,
@@ -18,15 +20,36 @@ export type NavItem = {
   icon: LucideIcon;
 };
 
-export const navItems: NavItem[] = [
-  { href: "/", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/products", label: "Products", icon: Beer },
-  { href: "/recipes", label: "Recipes", icon: ClipboardList },
-  { href: "/inventory", label: "Inventory", icon: Boxes },
-  { href: "/stock-movements", label: "Stock Movements", icon: ArrowLeftRight },
-  { href: "/batches", label: "Batches", icon: FlaskConical },
-  { href: "/customers", label: "Customers", icon: Users },
-  { href: "/orders", label: "Orders", icon: ShoppingCart },
-  { href: "/duty", label: "Duty", icon: Landmark },
-  { href: "/settings", label: "Settings", icon: Settings },
+export const navGroups: { label: string; items: NavItem[] }[] = [
+  {
+    label: "Workspace",
+    items: [{ href: "/", label: "Dashboard", icon: LayoutDashboard }],
+  },
+  {
+    label: "Production",
+    items: [
+      { href: "/batches", label: "Batches", icon: FlaskConical },
+      { href: "/recipes", label: "Recipes", icon: ClipboardList },
+      { href: "/products", label: "Products", icon: Beer },
+      { href: "/inventory", label: "Inventory", icon: Boxes },
+      { href: "/stock-movements", label: "Stock Movements", icon: ArrowLeftRight },
+      { href: "/containers", label: "Containers", icon: Package },
+    ],
+  },
+  {
+    label: "Sales",
+    items: [
+      { href: "/orders", label: "Orders", icon: ShoppingCart },
+      { href: "/customers", label: "Customers", icon: Users },
+      { href: "/leads", label: "Leads", icon: UserRoundPlus },
+    ],
+  },
+  {
+    label: "Administration",
+    items: [
+      { href: "/duty", label: "Duty", icon: Landmark },
+      { href: "/users", label: "Users", icon: Users },
+      { href: "/settings", label: "Settings", icon: Settings },
+    ],
+  },
 ];

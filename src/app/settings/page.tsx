@@ -1,49 +1,46 @@
+import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { PageHeader } from "@/components/page-header";
-import { getCurrentUser, isAdminRole } from "@/lib/auth";
+import { requireWebUser, isAdminRole } from "@/lib/auth";
+import { getCodeSettings, previewCode } from "@/lib/brewery-codes";
+import { CodePrefixForm } from "./code-prefix-form";
 import { SettingsClient } from "./settings-client";
 
 export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
-  const [company, dbUsers, currentUser] = await Promise.all([
-    prisma.company.findFirst({ orderBy: { createdAt: "asc" } }),
-    prisma.user.findMany({
-      orderBy: { createdAt: "asc" },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        role: true,
-        companyId: true,
-        passwordHash: true,
-      },
-    }),
-    getCurrentUser(),
+  const currentUser = await requireWebUser();
+  const isAdmin = isAdminRole(currentUser.role);
+  const { companyId } = currentUser;
+  const [company, settings] = await Promise.all([
+    prisma.company.findUniqueOrThrow({ where: { id: companyId } }),
+    isAdmin ? getCodeSettings(companyId) : null,
   ]);
-
-  // Never ship the password hash to the client — collapse it to a boolean.
-  const users = dbUsers.map((u) => ({
-    id: u.id,
-    name: u.name,
-    email: u.email,
-    role: u.role,
-    companyId: u.companyId,
-    hasPassword: !!u.passwordHash,
-  }));
+  const [nextBatch, nextTank] = await Promise.all([
+    settings?.batchPrefix ? previewCode(companyId, "batch", settings.batchPrefix) : null,
+    settings?.tankPrefix ? previewCode(companyId, "tank", settings.tankPrefix) : null,
+  ]);
 
   return (
     <div>
       <PageHeader
         title="Settings"
-        description="Your brewery profile and team."
+        description="Manage your brewery profile, code prefixes, and password."
+        action={<Link href="/settings/brewery" className="text-sm underline">Brewery setup</Link>}
       />
       <SettingsClient
         company={company}
-        users={users}
-        currentUserId={currentUser?.id ?? null}
-        isAdmin={isAdminRole(currentUser?.role)}
-      />
+        isAdmin={isAdmin}
+      >
+        {isAdmin && (
+          <CodePrefixForm
+            batchPrefix={settings?.batchPrefix ?? ""}
+            tankPrefix={settings?.tankPrefix ?? ""}
+            nextBatch={nextBatch}
+            nextTank={nextTank}
+          />
+        )}
+      </SettingsClient>
     </div>
   );
 }

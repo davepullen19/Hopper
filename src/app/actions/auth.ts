@@ -1,11 +1,13 @@
 "use server";
 
-import { redirect } from "next/navigation";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { signInSchema } from "@/lib/validations";
+import { redirect } from "next/navigation";
+import { signInSchema, signUpSchema } from "@/lib/validations";
 import { type ActionResult } from "@/lib/action-result";
 import {
-  verifyPassword,
+  authenticateCredentials,
+  hashPassword,
   setSessionCookie,
   clearSessionCookie,
 } from "@/lib/auth";
@@ -16,21 +18,38 @@ export async function signIn(input: unknown): Promise<ActionResult> {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
 
   const { email, password } = parsed.data;
-  const user = await prisma.user.findUnique({
-    where: { email: email.toLowerCase() },
-  });
-
-  // Same generic error whether the email is unknown or the password is wrong.
-  if (!user || !user.passwordHash) {
-    return { ok: false, error: "Invalid email or password" };
-  }
-  const valid = await verifyPassword(password, user.passwordHash);
-  if (!valid) {
+  const user = await authenticateCredentials(email, password);
+  if (!user) {
     return { ok: false, error: "Invalid email or password" };
   }
 
   await setSessionCookie(user.id);
   return { ok: true };
+}
+
+export async function registerBrewery(input: unknown): Promise<ActionResult> {
+  const parsed = signUpSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message };
+  const { companyName, name, email, password } = parsed.data;
+  const normalizedEmail = email.toLowerCase();
+  try {
+    const passwordHash = await hashPassword(password);
+    const company = await prisma.company.create({
+      data: {
+        name: companyName,
+        email: normalizedEmail,
+        users: { create: { name, email: normalizedEmail, role: "OWNER", passwordHash } },
+      },
+      select: { users: { select: { id: true } } },
+    });
+    await setSessionCookie(company.users[0].id);
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return { ok: false, error: "This email already has a Hopper account. Sign in to continue." };
+    }
+    throw error;
+  }
 }
 
 export async function signOut() {

@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { requireWebUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import {
   inventoryItemSchema,
@@ -19,6 +20,7 @@ function revalidateInventory() {
 export async function createInventoryItem(
   input: unknown
 ): Promise<ActionResult> {
+  const { companyId } = await requireWebUser();
   const parsed = inventoryItemSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
@@ -26,10 +28,10 @@ export async function createInventoryItem(
   try {
     await prisma.$transaction(async (tx) => {
       const item = await tx.inventoryItem.create({
-        data: { ...rest, currentQuantity: 0 },
+        data: { ...rest, companyId, currentQuantity: 0 },
       });
       if (openingQuantity > 0) {
-        await recordMovement(tx, {
+        await recordMovement(tx, companyId, {
           inventoryItemId: item.id,
           type: "ADJUSTMENT",
           quantity: openingQuantity,
@@ -48,11 +50,12 @@ export async function updateInventoryItem(
   id: string,
   input: unknown
 ): Promise<ActionResult> {
+  const { companyId } = await requireWebUser();
   const parsed = inventoryItemUpdateSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
   try {
-    await prisma.inventoryItem.update({ where: { id }, data: parsed.data });
+    await prisma.inventoryItem.update({ where: { companyId, id }, data: parsed.data });
     revalidateInventory();
     return { ok: true };
   } catch (e) {
@@ -61,8 +64,9 @@ export async function updateInventoryItem(
 }
 
 export async function deleteInventoryItem(id: string): Promise<ActionResult> {
+  const { companyId } = await requireWebUser();
   try {
-    await prisma.inventoryItem.delete({ where: { id } });
+    await prisma.inventoryItem.delete({ where: { companyId, id } });
     revalidateInventory();
     return { ok: true };
   } catch (e) {
@@ -79,12 +83,13 @@ export async function deleteInventoryItem(id: string): Promise<ActionResult> {
 export async function createStockMovement(
   input: unknown
 ): Promise<ActionResult> {
+  const { companyId } = await requireWebUser();
   const parsed = stockMovementSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
   try {
     await prisma.$transaction((tx) =>
-      recordMovement(tx, {
+      recordMovement(tx, companyId, {
         inventoryItemId: parsed.data.inventoryItemId,
         type: parsed.data.type,
         quantity: parsed.data.quantity,

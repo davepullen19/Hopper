@@ -1,3 +1,4 @@
+import { requireWebUser } from "@/lib/auth";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
@@ -21,6 +22,7 @@ import { Badge } from "@/components/ui/badge";
 import { OrderStatusBadge, MovementTypeBadge } from "@/components/status-badge";
 import { formatDate, formatDateTime, formatNumber } from "@/lib/utils";
 import { OrderActions } from "./order-actions";
+import { orderStock } from "@/lib/order-stock";
 
 export const dynamic = "force-dynamic";
 
@@ -29,13 +31,18 @@ export default async function OrderDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
+  const { companyId } = await requireWebUser();
   const { id } = await params;
 
   const [order, customers, products] = await Promise.all([
     prisma.order.findUnique({
-      where: { id },
+      where: { companyId, id },
       include: {
         customer: true,
+        dispatchLots: {
+          orderBy: { createdAt: "desc" },
+          include: { lot: { include: { batch: true, inventoryItem: true } }, containerEvent: { include: { container: true } } },
+        },
         lineItems: {
           include: {
             product: { include: { inventoryItem: true } },
@@ -48,18 +55,24 @@ export default async function OrderDetailPage({
       },
     }),
     prisma.customer.findMany({
+      where: { companyId },
       orderBy: { name: "asc" },
       select: { id: true, name: true },
     }),
     prisma.product.findMany({
-      where: { active: true },
+      where: { companyId, active: true },
       orderBy: { name: "asc" },
-      select: { id: true, name: true, unitSize: true },
+      select: { id: true, name: true, unitSize: true, inventoryItem: { select: { currentQuantity: true } } },
     }),
   ]);
 
   if (!order) notFound();
 
+  const open = order.status === "DRAFT" || order.status === "CONFIRMED" || order.status === "ALLOCATED";
+  const stock = orderStock(
+    order.lineItems,
+    new Map(order.lineItems.map((line) => [line.productId, line.product.inventoryItem?.currentQuantity ?? 0])),
+  );
   const editDefaults = {
     id: order.id,
     customerId: order.customerId,
@@ -92,8 +105,39 @@ export default async function OrderDetailPage({
         </div>
       </div>
 
+      {open && stock.totals.awaitingStock > 0 && (
+        <div className="mb-6 rounded-lg border border-yellow-300 bg-yellow-50 dark:border-yellow-900 dark:bg-yellow-950 p-4">
+          <p className="font-semibold">{formatNumber(stock.totals.awaitingStock)} units awaiting stock</p>
+          <p className="text-sm text-muted-foreground">
+            {formatNumber(stock.totals.allocated)} of {formatNumber(stock.totals.ordered)} units allocated.
+            {stock.totals.readyToAllocate > 0 && ` Allocate stock to reserve ${formatNumber(stock.totals.readyToAllocate)} more now.`}
+            {" "}Dispatch is available after every line is fully allocated.
+          </p>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
+          {order.dispatchLots.length > 0 && (
+            <Card>
+              <CardHeader><CardTitle>Dispatched lots</CardTitle></CardHeader>
+              <CardContent className="grid gap-2 text-sm">
+                {order.dispatchLots.map((record) => (
+                  <p key={record.id}>
+                    <Link className="underline" href={`/labels/lots/${record.lotId}`}>
+                      {record.lot.batch?.code ?? "Packaging lot"}
+                    </Link>
+                    {" · "}{record.lot.inventoryItem.name}{" · "}{record.quantity} units
+                    {record.containerEvent && (
+                      <Link className="ml-2 underline" href={`/containers/${record.containerEvent.container.id}`}>
+                        {record.containerEvent.container.code}
+                      </Link>
+                    )}{" · "}{formatDateTime(record.createdAt)}
+                  </p>
+                ))}
+              </CardContent>
+            </Card>
+          )}
           <Card>
             <CardHeader>
               <CardTitle>Line items</CardTitle>
@@ -105,12 +149,13 @@ export default async function OrderDetailPage({
                     <TableHead>Product</TableHead>
                     <TableHead className="text-right">Ordered</TableHead>
                     <TableHead className="text-right">Allocated</TableHead>
-                    <TableHead className="text-right">In stock</TableHead>
+                    {open && <TableHead className="text-right">Ready to allocate</TableHead>}
+                    {open && <TableHead className="text-right">Awaiting stock</TableHead>}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {order.lineItems.map((li) => {
-                    const stock = li.product.inventoryItem?.currentQuantity ?? 0;
+                  {order.lineItems.map((li, index) => {
+                    const coverage = stock.lines[index];
                     const fullyAllocated = li.allocatedQuantity >= li.quantity;
                     return (
                       <TableRow key={li.id}>
@@ -128,9 +173,18 @@ export default async function OrderDetailPage({
                             {li.allocatedQuantity}
                           </Badge>
                         </TableCell>
-                        <TableCell className="text-right text-muted-foreground">
-                          {formatNumber(stock)}
-                        </TableCell>
+                        {open && (
+                          <>
+                            <TableCell className="text-right">
+                              {coverage.readyToAllocate > 0 ? formatNumber(coverage.readyToAllocate) : "—"}
+                            </TableCell>
+                            <TableCell className="text-right">
+                              {coverage.awaitingStock > 0
+                                ? <Badge variant="warning">{formatNumber(coverage.awaitingStock)}</Badge>
+                                : "—"}
+                            </TableCell>
+                          </>
+                        )}
                       </TableRow>
                     );
                   })}
@@ -191,7 +245,10 @@ export default async function OrderDetailPage({
             status={order.status}
             editDefaults={editDefaults}
             customers={customers}
-            products={products}
+            products={products.map(({ inventoryItem, ...product }) => ({
+              ...product,
+              available: inventoryItem?.currentQuantity ?? 0,
+            }))}
           />
 
           <Card>

@@ -1,6 +1,8 @@
 "use server";
 
+import type { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
+import { requireWebUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { orderSchema } from "@/lib/validations";
 import { type ActionResult, toErrorMessage } from "@/lib/action-result";
@@ -14,23 +16,41 @@ function revalidateOrders(id?: string) {
   revalidatePath("/");
 }
 
-async function nextOrderNumber(tx: {
-  order: { count: () => Promise<number> };
-}) {
-  const count = await tx.order.count();
-  return `SO-${1000 + count + 1}`;
+async function nextOrderNumber(tx: Prisma.TransactionClient, companyId: string) {
+  const key = "order";
+  for (;;) {
+    const { lastNumber } = await tx.breweryCodeSequence.upsert({
+      where: { companyId_key: { companyId, key } },
+      create: { companyId, key, lastNumber: 1001 },
+      update: { lastNumber: { increment: 1 } },
+    });
+    const orderNumber = `SO-${lastNumber}`;
+    if (!(await tx.order.findUnique({ where: { companyId_orderNumber: { companyId, orderNumber } } }))) {
+      return orderNumber;
+    }
+  }
+}
+
+async function validateOrderReferences(tx: Prisma.TransactionClient, companyId: string, customerId: string, productIds: string[]) {
+  await tx.customer.findUniqueOrThrow({ where: { id: customerId, companyId } });
+  const ids = [...new Set(productIds)];
+  const count = await tx.product.count({ where: { companyId, id: { in: ids } } });
+  if (count !== ids.length) throw new Error("Product not found.");
 }
 
 export async function createOrder(input: unknown): Promise<ActionResult<string>> {
+  const { companyId } = await requireWebUser();
   const parsed = orderSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
   const { customerId, requestedDeliveryDate, notes, lineItems } = parsed.data;
   try {
     const order = await prisma.$transaction(async (tx) => {
-      const orderNumber = await nextOrderNumber(tx);
+      await validateOrderReferences(tx, companyId, customerId, lineItems.map((line) => line.productId));
+      const orderNumber = await nextOrderNumber(tx, companyId);
       return tx.order.create({
         data: {
+          companyId,
           orderNumber,
           customerId,
           requestedDeliveryDate: requestedDeliveryDate
@@ -40,6 +60,7 @@ export async function createOrder(input: unknown): Promise<ActionResult<string>>
           status: "DRAFT",
           lineItems: {
             create: lineItems.map((li) => ({
+              companyId,
               productId: li.productId,
               quantity: li.quantity,
             })),
@@ -58,20 +79,22 @@ export async function updateOrder(
   id: string,
   input: unknown
 ): Promise<ActionResult> {
+  const { companyId } = await requireWebUser();
   const parsed = orderSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
   const { customerId, requestedDeliveryDate, notes, lineItems } = parsed.data;
   try {
-    const existing = await prisma.order.findUniqueOrThrow({ where: { id } });
+    const existing = await prisma.order.findUniqueOrThrow({ where: { companyId, id } });
     if (existing.status !== "DRAFT")
       return {
         ok: false,
         error: "Only draft orders can be edited. Cancel it to make changes.",
       };
     await prisma.$transaction(async (tx) => {
+      await validateOrderReferences(tx, companyId, customerId, lineItems.map((line) => line.productId));
       await tx.order.update({
-        where: { id },
+        where: { companyId, id },
         data: {
           customerId,
           requestedDeliveryDate: requestedDeliveryDate
@@ -80,9 +103,10 @@ export async function updateOrder(
           notes: notes ?? null,
         },
       });
-      await tx.orderLineItem.deleteMany({ where: { orderId: id } });
+      await tx.orderLineItem.deleteMany({ where: { companyId, orderId: id } });
       await tx.orderLineItem.createMany({
         data: lineItems.map((li) => ({
+          companyId,
           orderId: id,
           productId: li.productId,
           quantity: li.quantity,
@@ -97,9 +121,10 @@ export async function updateOrder(
 }
 
 export async function deleteOrder(id: string): Promise<ActionResult> {
+  const { companyId } = await requireWebUser();
   try {
     const order = await prisma.order.findUniqueOrThrow({
-      where: { id },
+      where: { companyId, id },
       include: { lineItems: true },
     });
     if (order.lineItems.some((li) => li.allocatedQuantity > 0))
@@ -107,7 +132,7 @@ export async function deleteOrder(id: string): Promise<ActionResult> {
         ok: false,
         error: "Order has allocated stock. Cancel it first to return stock.",
       };
-    await prisma.order.delete({ where: { id } });
+    await prisma.order.delete({ where: { companyId, id } });
     revalidateOrders();
     return { ok: true };
   } catch (e) {
@@ -116,9 +141,10 @@ export async function deleteOrder(id: string): Promise<ActionResult> {
 }
 
 export async function confirmOrder(id: string): Promise<ActionResult> {
+  const { companyId } = await requireWebUser();
   try {
     await prisma.order.update({
-      where: { id },
+      where: { companyId, id },
       data: { status: "CONFIRMED" },
     });
     revalidateOrders(id);
@@ -134,10 +160,11 @@ export async function confirmOrder(id: string): Promise<ActionResult> {
  * stock is short; the order is marked ALLOCATED only when every line is filled.
  */
 export async function allocateOrder(id: string): Promise<ActionResult> {
+  const { companyId } = await requireWebUser();
   try {
     const result = await prisma.$transaction(async (tx) => {
       const order = await tx.order.findUniqueOrThrow({
-        where: { id },
+        where: { companyId, id },
         include: {
           lineItems: { include: { product: { include: { inventoryItem: true } } } },
         },
@@ -156,7 +183,7 @@ export async function allocateOrder(id: string): Promise<ActionResult> {
         const toAllocate = Math.min(need, available);
 
         if (toAllocate > 0 && fgItem) {
-          await recordMovement(tx, {
+          await recordMovement(tx, companyId, {
             inventoryItemId: fgItem.id,
             type: "ALLOCATE",
             quantity: toAllocate,
@@ -164,7 +191,7 @@ export async function allocateOrder(id: string): Promise<ActionResult> {
             orderId: id,
           });
           await tx.orderLineItem.update({
-            where: { id: li.id },
+            where: { companyId, id: li.id },
             data: { allocatedQuantity: { increment: toAllocate } },
           });
           anyAllocated = true;
@@ -173,7 +200,7 @@ export async function allocateOrder(id: string): Promise<ActionResult> {
       }
 
       await tx.order.update({
-        where: { id },
+        where: { companyId, id },
         data: { status: allFilled ? "ALLOCATED" : "CONFIRMED" },
       });
 
@@ -195,9 +222,10 @@ export async function allocateOrder(id: string): Promise<ActionResult> {
 }
 
 export async function fulfillOrder(id: string): Promise<ActionResult> {
+  const { companyId } = await requireWebUser();
   try {
     const order = await prisma.order.findUniqueOrThrow({
-      where: { id },
+      where: { companyId, id },
       include: { lineItems: true },
     });
     if (order.status === "CANCELLED")
@@ -210,7 +238,7 @@ export async function fulfillOrder(id: string): Promise<ActionResult> {
         ok: false,
         error: "Order is not fully allocated yet. Allocate stock first.",
       };
-    await prisma.order.update({ where: { id }, data: { status: "FULFILLED" } });
+    await prisma.order.update({ where: { companyId, id }, data: { status: "FULFILLED" } });
     revalidateOrders(id);
     return { ok: true };
   } catch (e) {
@@ -220,19 +248,25 @@ export async function fulfillOrder(id: string): Promise<ActionResult> {
 
 /** Cancel an order, returning any allocated finished goods to stock. */
 export async function cancelOrder(id: string): Promise<ActionResult> {
+  const { companyId } = await requireWebUser();
   try {
     await prisma.$transaction(async (tx) => {
       const order = await tx.order.findUniqueOrThrow({
-        where: { id },
+        where: { companyId, id },
         include: {
           lineItems: { include: { product: { include: { inventoryItem: true } } } },
         },
       });
       if (order.status === "CANCELLED") return;
+      const trackedDispatch = await tx.dispatchLot.findFirst({
+        where: { companyId, orderId: id, containerEvent: { isNot: null } },
+        select: { id: true },
+      });
+      if (trackedDispatch) throw new Error("This order has a tracked container dispatch and cannot be cancelled.");
 
       for (const li of order.lineItems) {
         if (li.allocatedQuantity > 0 && li.product.inventoryItem) {
-          await recordMovement(tx, {
+          await recordMovement(tx, companyId, {
             inventoryItemId: li.product.inventoryItem.id,
             type: "RETURN",
             quantity: li.allocatedQuantity,
@@ -240,13 +274,13 @@ export async function cancelOrder(id: string): Promise<ActionResult> {
             orderId: id,
           });
           await tx.orderLineItem.update({
-            where: { id: li.id },
+            where: { companyId, id: li.id },
             data: { allocatedQuantity: 0 },
           });
         }
       }
-      await tx.order.update({ where: { id }, data: { status: "CANCELLED" } });
-    });
+      await tx.order.update({ where: { companyId, id }, data: { status: "CANCELLED" } });
+    }, { isolationLevel: "Serializable" });
     revalidateOrders(id);
     return { ok: true };
   } catch (e) {

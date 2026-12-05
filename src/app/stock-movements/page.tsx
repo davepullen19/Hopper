@@ -1,3 +1,4 @@
+import { requireWebUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { PageHeader } from "@/components/page-header";
 import { StockMovementsClient } from "./stock-movements-client";
@@ -5,7 +6,9 @@ import { StockMovementsClient } from "./stock-movements-client";
 export const dynamic = "force-dynamic";
 
 export default async function StockMovementsPage() {
+  const { companyId } = await requireWebUser();
   const movements = await prisma.stockMovement.findMany({
+    where: { companyId },
     orderBy: { createdAt: "desc" },
     take: 500,
     include: {
@@ -33,7 +36,7 @@ export default async function StockMovementsPage() {
     <div>
       <PageHeader
         title="Stock Movements"
-        description="Immutable ledger — every inventory change is recorded here."
+        description="The latest 500 changes to available stock."
       />
       <StockMovementsClient movements={rows} />
     </div>

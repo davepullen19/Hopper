@@ -1,0 +1,1 @@
+ALTER TABLE "Batch" ADD COLUMN IF NOT EXISTS "plannedPackageDate" TIMESTAMP(3);

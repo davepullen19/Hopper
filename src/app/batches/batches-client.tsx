@@ -1,9 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import { type ColumnDef } from "@tanstack/react-table";
 import { Plus, Pencil, Trash2 } from "lucide-react";
+import Link from "next/link";
 import type { Batch } from "@prisma/client";
 
 import { DataTable } from "@/components/data-table";
@@ -19,13 +19,16 @@ import {
 } from "@/components/ui/select";
 import {
   BatchDialog,
+  type BatchDefaults,
   type RecipeOption,
   type ProductOption,
 } from "./batch-dialog";
 import { deleteBatch } from "@/app/actions/batches";
 import { formatDate, formatNumber, humanize } from "@/lib/utils";
 
-type BatchRow = Batch & { product: { name: string } | null };
+type BatchRow = BatchDefaults & Pick<Batch, "status" | "actualVolume"> & {
+  product: { name: string } | null;
+};
 
 const STATUSES = [
   "PLANNED",
@@ -41,10 +44,12 @@ export function BatchesClient({
   batches,
   recipes,
   products,
+  nextBatchCode,
 }: {
   batches: BatchRow[];
   recipes: RecipeOption[];
   products: ProductOption[];
+  nextBatchCode: string | null;
 }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<BatchRow | null>(null);
@@ -158,6 +163,7 @@ export function BatchesClient({
       <BatchDialog
         recipes={recipes}
         products={products}
+        nextBatchCode={nextBatchCode}
         open={createOpen}
         onOpenChange={setCreateOpen}
       />
@@ -172,6 +178,7 @@ export function BatchesClient({
             plannedVolume: editing.plannedVolume,
             vessel: editing.vessel,
             brewDate: editing.brewDate,
+            plannedPackageDate: editing.plannedPackageDate,
             notes: editing.notes,
           }}
           recipes={recipes}

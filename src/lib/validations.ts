@@ -120,8 +120,11 @@ export const batchSchema = z.object({
   plannedVolume: z.coerce.number().positive("Planned volume must be > 0"),
   vessel: optionalString,
   brewDate: optionalString,
+  plannedPackageDate: z.union([z.string().date(), z.literal("")]).optional(),
   notes: optionalString,
 });
+export const newBatchSchema = batchSchema.extend({ code: z.string().trim().optional() });
+export type NewBatchInput = z.infer<typeof newBatchSchema>;
 export type BatchInput = z.infer<typeof batchSchema>;
 
 export const batchStatusUpdateSchema = z.object({
@@ -139,6 +142,7 @@ export const batchPackageSchema = z.object({
   batchId: z.string().min(1),
   productId: z.string().min(1, "Choose a finished-goods product"),
   units: z.coerce.number().int().positive("Units must be a positive integer"),
+  finalRun: z.boolean().optional(),
   packagingItemId: optionalString,
   packagingPerUnit: z.coerce.number().min(0).default(1),
   notes: optionalString,
@@ -210,7 +214,6 @@ export const userSchema = z.object({
   name: z.string().trim().min(1, "Name is required"),
   email: z.string().trim().email("Invalid email"),
   role: UserRoleEnum,
-  companyId: optionalString,
 });
 export type UserInput = z.infer<typeof userSchema>;
 
@@ -226,6 +229,12 @@ const passwordField = z
   .string()
   .min(8, "Password must be at least 8 characters")
   .max(200, "Password is too long");
+
+export const signUpSchema = signInSchema.extend({
+  companyName: z.string().trim().min(1, "Enter a brewery name.").max(100),
+  name: z.string().trim().min(1, "Enter your name.").max(100),
+  password: passwordField.refine((value) => new TextEncoder().encode(value).length <= 72, "Use a password of at most 72 bytes."),
+});
 
 // Admin sets/resets another user's password.
 export const setPasswordSchema = z.object({

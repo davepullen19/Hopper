@@ -26,8 +26,8 @@ export function StatCard({
         <div
           className={cn(
             "flex h-11 w-11 items-center justify-center rounded-lg",
-            accent === "warning" && "bg-amber-100 text-amber-700",
-            accent === "success" && "bg-emerald-100 text-emerald-700",
+            accent === "warning" && "bg-yellow-50 text-yellow-950 dark:bg-yellow-950 dark:text-yellow-200",
+            accent === "success" && "bg-blue-50 text-blue-800 dark:bg-blue-950 dark:text-blue-200",
             (!accent || accent === "default") &&
               "bg-secondary text-secondary-foreground"
           )}

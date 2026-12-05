@@ -1,3 +1,5 @@
+import { requireWebUser } from "@/lib/auth";
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
@@ -19,8 +21,9 @@ import {
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { BatchStatusBadge, MovementTypeBadge } from "@/components/status-badge";
-import { Button } from "@/components/ui/button";
 import { formatDate, formatDateTime, formatNumber, humanize } from "@/lib/utils";
+import { getPackagingProgress, remainingBeer } from "@/lib/production";
+import { ProductionControls } from "./production-controls";
 import { BatchActions } from "./batch-actions";
 
 export const dynamic = "force-dynamic";
@@ -30,11 +33,12 @@ export default async function BatchDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
+  const { companyId } = await requireWebUser();
   const { id } = await params;
 
-  const [batch, products, packagingItems] = await Promise.all([
+  const [batch, products, packagingItems, tanks] = await Promise.all([
     prisma.batch.findUnique({
-      where: { id },
+      where: { companyId, id },
       include: {
         recipe: {
           include: {
@@ -43,26 +47,37 @@ export default async function BatchDetailPage({
             },
           },
         },
-        product: true,
-        events: { orderBy: { createdAt: "desc" } },
-        movements: {
-          orderBy: { createdAt: "desc" },
-          include: { inventoryItem: { select: { name: true, unitOfMeasure: true } } },
-        },
+        product: { select: { name: true } },
       },
     }),
     prisma.product.findMany({
+      where: { companyId },
       orderBy: { name: "asc" },
       select: { id: true, name: true, unitSize: true },
     }),
     prisma.inventoryItem.findMany({
-      where: { type: "PACKAGING" },
+      where: { companyId, type: "PACKAGING" },
       orderBy: { name: "asc" },
       select: { id: true, name: true, unitOfMeasure: true },
+    }),
+    prisma.tank.findMany({
+      where: { companyId, inService: true },
+      select: { code: true, name: true, cleaningDueAt: true, paaCompletedAt: true },
+      orderBy: { code: "asc" },
     }),
   ]);
 
   if (!batch) notFound();
+
+  const progress = await getPackagingProgress(prisma, companyId, id);
+  const savedTargets = batch.packagingTargets;
+  const targets = savedTargets && typeof savedTargets === "object" && !Array.isArray(savedTargets)
+    ? Object.fromEntries(Object.entries(savedTargets).filter((entry): entry is [string, number] => typeof entry[1] === "number"))
+    : {};
+  const canPlan = !batch.emptiedAt && batch.status !== "COMPLETE" && batch.status !== "DUMPED";
+  const destinations = tanks.filter((tank) =>
+    tank.code !== batch.vessel?.trim().toUpperCase() && (!tank.cleaningDueAt || tank.paaCompletedAt)
+  );
 
   const scale =
     batch.recipe && batch.recipe.targetBatchVolume > 0
@@ -113,6 +128,7 @@ export default async function BatchDetailPage({
                 }
               />
               <Detail label="Brew date" value={formatDate(batch.brewDate)} />
+              <Detail label="Planned packaging date" value={batch.plannedPackageDate?.toISOString().slice(0, 10) ?? "—"} />
               <Detail label="Package date" value={formatDate(batch.packageDate)} />
             </CardContent>
             {batch.notes && (
@@ -161,51 +177,9 @@ export default async function BatchDetailPage({
             </Card>
           )}
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Stock movements</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {batch.movements.length === 0 ? (
-                <p className="py-4 text-center text-sm text-muted-foreground">
-                  No stock movements for this batch yet.
-                </p>
-              ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>When</TableHead>
-                      <TableHead>Item</TableHead>
-                      <TableHead>Type</TableHead>
-                      <TableHead className="text-right">Change</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {batch.movements.map((m) => (
-                      <TableRow key={m.id}>
-                        <TableCell className="whitespace-nowrap text-muted-foreground">
-                          {formatDateTime(m.createdAt)}
-                        </TableCell>
-                        <TableCell>{m.inventoryItem.name}</TableCell>
-                        <TableCell>
-                          <MovementTypeBadge type={m.type} />
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Badge
-                            variant={m.quantity >= 0 ? "success" : "warning"}
-                          >
-                            {m.quantity >= 0 ? "+" : ""}
-                            {formatNumber(m.quantity)}{" "}
-                            {m.inventoryItem.unitOfMeasure}
-                          </Badge>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              )}
-            </CardContent>
-          </Card>
+          <Suspense fallback={<HistoryLoading label="Loading stock movements…" />}>
+            <BatchMovements batchId={batch.id} />
+          </Suspense>
         </div>
 
         <div className="space-y-6">
@@ -215,34 +189,28 @@ export default async function BatchDetailPage({
             hasRecipe={!!batch.recipe}
             defaultProductId={batch.productId}
             plannedVolume={batch.plannedVolume}
+            hasVessel={!!batch.vessel}
+            emptied={!!batch.emptiedAt}
             products={products}
             packagingItems={packagingItems}
           />
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Event timeline</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <ol className="space-y-4">
-                {batch.events.map((e) => (
-                  <li key={e.id} className="border-l-2 pl-4">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="secondary">{humanize(e.type)}</Badge>
-                      <span className="text-xs text-muted-foreground">
-                        {formatDateTime(e.createdAt)}
-                      </span>
-                    </div>
-                    {e.notes && (
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        {e.notes}
-                      </p>
-                    )}
-                  </li>
-                ))}
-              </ol>
-            </CardContent>
-          </Card>
+          <ProductionControls
+            batchId={batch.id}
+            vessel={batch.vessel}
+            remainingL={remainingBeer(batch.actualVolume, progress)}
+            products={products}
+            tanks={destinations}
+            targets={targets}
+            packaged={{ ...progress.unitsByProduct }}
+            canPlan={canPlan}
+            canTransfer={canPlan && batch.status !== "PLANNED" && destinations.length > 0}
+            canEmpty={!batch.emptiedAt && !!batch.vessel?.trim() && batch.status !== "PLANNED"}
+          />
+
+          <Suspense fallback={<HistoryLoading label="Loading event timeline…" />}>
+            <BatchTimeline batchId={batch.id} />
+          </Suspense>
         </div>
       </div>
     </div>
@@ -257,5 +225,125 @@ function Detail({ label, value }: { label: string; value: string }) {
       </p>
       <p className="mt-0.5 font-medium">{value}</p>
     </div>
+  );
+}
+
+async function BatchMovements({ batchId }: { batchId: string }) {
+  const { companyId } = await requireWebUser();
+  const movements = await prisma.stockMovement.findMany({
+    where: { companyId, batchId },
+    orderBy: { createdAt: "desc" },
+    include: {
+      inventoryItem: { select: { name: true, unitOfMeasure: true, product: { select: { packageType: true } } } },
+    },
+  });
+  const lots = movements.filter(({ type, inventoryItem }) =>
+    type === "PRODUCE" && (inventoryItem.product?.packageType === "CASK" || inventoryItem.product?.packageType === "KEG")
+  );
+
+  return (
+    <>
+      {lots.length > 0 && (
+        <Card>
+          <CardHeader><CardTitle>Packaging lot labels</CardTitle></CardHeader>
+          <CardContent className="grid gap-2">
+            {lots.map((movement) => (
+              <Link key={movement.id} className="text-sm underline" href={`/labels/lots/${movement.id}`} prefetch={false}>
+                {movement.inventoryItem.name} · {movement.quantity} units · {formatDateTime(movement.createdAt)}
+              </Link>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+      <Card>
+        <CardHeader>
+          <CardTitle>Stock movements</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {movements.length === 0 ? (
+            <p className="py-4 text-center text-sm text-muted-foreground">
+              No stock movements for this batch yet.
+            </p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>When</TableHead>
+                  <TableHead>Item</TableHead>
+                  <TableHead>Type</TableHead>
+                  <TableHead className="text-right">Change</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {movements.map((m) => (
+                  <TableRow key={m.id}>
+                    <TableCell className="whitespace-nowrap text-muted-foreground">
+                      {formatDateTime(m.createdAt)}
+                    </TableCell>
+                    <TableCell>{m.inventoryItem.name}</TableCell>
+                    <TableCell>
+                      <MovementTypeBadge type={m.type} />
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Badge
+                        variant={m.quantity >= 0 ? "success" : "warning"}
+                      >
+                        {m.quantity >= 0 ? "+" : ""}
+                        {formatNumber(m.quantity)}{" "}
+                        {m.inventoryItem.unitOfMeasure}
+                      </Badge>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+    </>
+  );
+}
+
+async function BatchTimeline({ batchId }: { batchId: string }) {
+  const { companyId } = await requireWebUser();
+  const events = await prisma.batchEvent.findMany({
+    where: { companyId, batchId },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, type: true, createdAt: true, notes: true },
+  });
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Event timeline</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <ol className="space-y-4">
+          {events.map((e) => (
+            <li key={e.id} className="border-l-2 pl-4">
+              <div className="flex items-center gap-2">
+                <Badge variant="secondary">{humanize(e.type)}</Badge>
+                <span className="text-xs text-muted-foreground">
+                  {formatDateTime(e.createdAt)}
+                </span>
+              </div>
+              {e.notes && (
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {e.notes}
+                </p>
+              )}
+            </li>
+          ))}
+        </ol>
+      </CardContent>
+    </Card>
+  );
+}
+
+function HistoryLoading({ label }: { label: string }) {
+  return (
+    <Card>
+      <CardContent className="pt-6 text-sm text-muted-foreground" role="status">{label}</CardContent>
+    </Card>
   );
 }

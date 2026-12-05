@@ -13,6 +13,7 @@ import { DataTable } from "@/components/data-table";
 import { Field } from "@/components/form-field";
 import { ConfirmButton } from "@/components/confirm-button";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -32,11 +33,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { orderSchema, type OrderInput } from "@/lib/validations";
-import { formatDate, humanize } from "@/lib/utils";
+import { formatDate, formatNumber } from "@/lib/utils";
+import { orderStock, type OrderProduct } from "@/lib/order-stock";
 import { createOrder, updateOrder, deleteOrder } from "@/app/actions/orders";
 
 type Option = { id: string; name: string };
-type ProductOption = { id: string; name: string; unitSize: string };
 
 type OrderRow = {
   id: string;
@@ -44,7 +45,12 @@ type OrderRow = {
   status: string;
   requestedDeliveryDate: Date | null;
   customer: { name: string };
-  lineItems: { quantity: number; allocatedQuantity: number }[];
+  lineItems: {
+    productId: string;
+    quantity: number;
+    allocatedQuantity: number;
+    product: { inventoryItem: { currentQuantity: number } | null };
+  }[];
 };
 
 export type OrderDefaults = {
@@ -61,14 +67,16 @@ function toDateInput(d: Date | null | undefined) {
 
 export function OrderDialog({
   order,
+  initialCustomerId,
   customers,
   products,
   open,
   onOpenChange,
 }: {
   order?: OrderDefaults;
+  initialCustomerId?: string;
   customers: Option[];
-  products: ProductOption[];
+  products: OrderProduct[];
   open: boolean;
   onOpenChange: (o: boolean) => void;
 }) {
@@ -84,7 +92,7 @@ export function OrderDialog({
   } = useForm<OrderInput>({
     resolver: zodResolver(orderSchema),
     defaultValues: {
-      customerId: order?.customerId ?? "",
+      customerId: order?.customerId ?? initialCustomerId ?? "",
       requestedDeliveryDate: toDateInput(order?.requestedDeliveryDate),
       notes: order?.notes ?? "",
       lineItems: order?.lineItems ?? [{ productId: "", quantity: 1 }],
@@ -95,6 +103,14 @@ export function OrderDialog({
     control,
     name: "lineItems",
   });
+  const stock = orderStock(
+    watch("lineItems").map((line) => ({
+      productId: line.productId,
+      quantity: line.productId && Number(line.quantity) > 0 ? Number(line.quantity) : 0,
+      allocatedQuantity: 0,
+    })),
+    new Map(products.map((product) => [product.id, product.available])),
+  ).totals;
 
   async function onSubmit(values: OrderInput) {
     const res = order
@@ -201,6 +217,13 @@ export function OrderDialog({
             )}
           </div>
 
+          {stock.awaitingStock > 0 && (
+            <p role="status" className="rounded-md border border-yellow-300 bg-yellow-50 dark:border-yellow-900 dark:bg-yellow-950 p-3 text-sm">
+              <strong>{formatNumber(stock.awaitingStock)} units awaiting stock.</strong>{" "}
+              You can save this order and allocate stock as it becomes available.
+            </p>
+          )}
+
           <Field label="Notes" error={errors.notes?.message}>
             <Textarea {...register("notes")} rows={2} />
           </Field>
@@ -225,14 +248,17 @@ export function OrderDialog({
 
 export function OrdersClient({
   orders,
+  newForCustomerId,
   customers,
   products,
 }: {
   orders: OrderRow[];
+  newForCustomerId?: string;
   customers: Option[];
-  products: ProductOption[];
+  products: OrderProduct[];
 }) {
-  const [createOpen, setCreateOpen] = useState(false);
+  const router = useRouter();
+  const [createOpen, setCreateOpen] = useState(!!newForCustomerId);
 
   const columns: ColumnDef<OrderRow>[] = [
     {
@@ -259,20 +285,29 @@ export function OrdersClient({
     },
     {
       id: "lines",
-      header: "Items",
+      header: "Stock readiness",
       cell: ({ row }) => {
-        const total = row.original.lineItems.reduce(
-          (s, li) => s + li.quantity,
-          0
-        );
-        const alloc = row.original.lineItems.reduce(
-          (s, li) => s + li.allocatedQuantity,
-          0
-        );
+        const { status, lineItems } = row.original;
+        if (status === "CANCELLED" || status === "FULFILLED") return <span aria-label="Not applicable">—</span>;
+        const stock = orderStock(
+          lineItems,
+          new Map(lineItems.map((line) => [line.productId, line.product.inventoryItem?.currentQuantity ?? 0])),
+        ).totals;
+        const label = stock.awaitingStock > 0
+          ? `${formatNumber(stock.awaitingStock)} awaiting stock`
+          : stock.readyToAllocate > 0
+            ? `${formatNumber(stock.readyToAllocate)} ready to allocate`
+            : "Ready to dispatch";
         return (
-          <span>
-            {alloc}/{total} allocated
-          </span>
+          <div className="flex flex-col items-start gap-1">
+            <Badge variant={stock.awaitingStock > 0 ? "warning" : stock.readyToAllocate > 0 ? "info" : "success"}>
+              {label}
+            </Badge>
+            <span className="text-xs text-muted-foreground">
+              {stock.allocated > 0 && stock.allocated < stock.ordered ? "Partially allocated · " : ""}
+              {formatNumber(stock.allocated)}/{formatNumber(stock.ordered)} allocated
+            </span>
+          </div>
         );
       },
     },
@@ -319,9 +354,13 @@ export function OrdersClient({
       />
       <OrderDialog
         customers={customers}
+        initialCustomerId={newForCustomerId}
         products={products}
         open={createOpen}
-        onOpenChange={setCreateOpen}
+        onOpenChange={(open) => {
+          setCreateOpen(open);
+          if (!open && newForCustomerId) router.replace("/orders", { scroll: false });
+        }}
       />
     </>
   );

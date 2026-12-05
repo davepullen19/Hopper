@@ -34,6 +34,8 @@ async function main() {
   assertSafeToSeed();
   console.log("Clearing existing data…");
   // Delete in dependency order.
+  await prisma.dispatchLot.deleteMany();
+  await prisma.dutyRecord.deleteMany();
   await prisma.stockMovement.deleteMany();
   await prisma.batchEvent.deleteMany();
   await prisma.orderLineItem.deleteMany();
@@ -45,7 +47,17 @@ async function main() {
   await prisma.product.deleteMany();
   await prisma.customer.deleteMany();
   await prisma.user.deleteMany();
+  await prisma.tank.deleteMany();
+  await prisma.breweryCodeSequence.deleteMany();
+  await prisma.breweryCodeSettings.deleteMany();
   await prisma.company.deleteMany();
+
+  const company = await prisma.company.create({
+    data: {      name: "Macintosh Ales",
+      email: "dpullen19@gmail.com",
+    },
+  });
+  const companyId = company.id;
 
   // ---------------- Products (finished SKUs) ----------------
   console.log("Seeding products…");
@@ -73,7 +85,7 @@ async function main() {
   ];
   const productBySku: Record<string, string> = {};
   for (const p of products) {
-    const created = await prisma.product.create({ data: p });
+    const created = await prisma.product.create({ data: { ...p, companyId } });
     productBySku[p.sku] = created.id;
   }
 
@@ -81,22 +93,22 @@ async function main() {
   // Matches the source inventory exactly (all qty 0, no opening stock).
   console.log("Seeding inventory items…");
   const malt1 = await prisma.inventoryItem.create({
-    data: { name: "Crushed Extra Pale Malt", type: "RAW", category: "Grain", unitOfMeasure: "kg" },
+    data: { companyId, name: "Crushed Extra Pale Malt", type: "RAW", category: "Grain", unitOfMeasure: "kg" },
   });
   const marisOtter = await prisma.inventoryItem.create({
-    data: { name: "Maris Otter", type: "RAW", category: "Grain", unitOfMeasure: "kg" },
+    data: { companyId, name: "Maris Otter", type: "RAW", category: "Grain", unitOfMeasure: "kg" },
   });
   const fuggles = await prisma.inventoryItem.create({
-    data: { name: "Fuggles", type: "RAW", category: "Hop", unitOfMeasure: "kg" },
+    data: { companyId, name: "Fuggles", type: "RAW", category: "Hop", unitOfMeasure: "kg" },
   });
   const goldings = await prisma.inventoryItem.create({
-    data: { name: "Goldings", type: "RAW", category: "Hop", unitOfMeasure: "kg" },
+    data: { companyId, name: "Goldings", type: "RAW", category: "Hop", unitOfMeasure: "kg" },
   });
   const keyworth = await prisma.inventoryItem.create({
-    data: { name: "Keyworth Early", type: "RAW", category: "Hop", unitOfMeasure: "kg" },
+    data: { companyId, name: "Keyworth Early", type: "RAW", category: "Hop", unitOfMeasure: "kg" },
   });
   await prisma.inventoryItem.create({
-    data: { name: "500ml Glass Bottle", type: "PACKAGING", category: "Packaging", unitOfMeasure: "units" },
+    data: { companyId, name: "500ml Glass Bottle", type: "PACKAGING", category: "Packaging", unitOfMeasure: "units" },
   });
 
   // ---------------- Finished goods (one per product, 0 in stock) ----------------
@@ -104,6 +116,7 @@ async function main() {
   for (const p of products) {
     await prisma.inventoryItem.create({
       data: {
+        companyId,
         name: p.name,
         type: "FINISHED_GOODS",
         category: p.style,
@@ -117,30 +130,32 @@ async function main() {
   console.log("Seeding recipes…");
   await prisma.recipe.create({
     data: {
+      companyId,
       name: "Best Bitter",
       targetBatchVolume: 800,
       notes: "Inferred recipe — adjust quantities to your brewsheet.",
       ingredients: {
         create: [
-          { inventoryItemId: marisOtter.id, quantity: 150 },
-          { inventoryItemId: malt1.id, quantity: 20 },
-          { inventoryItemId: fuggles.id, quantity: 3 },
-          { inventoryItemId: goldings.id, quantity: 2 },
+          { companyId, inventoryItemId: marisOtter.id, quantity: 150 },
+          { companyId, inventoryItemId: malt1.id, quantity: 20 },
+          { companyId, inventoryItemId: fuggles.id, quantity: 3 },
+          { companyId, inventoryItemId: goldings.id, quantity: 2 },
         ],
       },
     },
   });
   await prisma.recipe.create({
     data: {
+      companyId,
       name: "Pale Ale",
       targetBatchVolume: 800,
       notes: "Inferred recipe — adjust quantities to your brewsheet.",
       ingredients: {
         create: [
-          { inventoryItemId: malt1.id, quantity: 160 },
-          { inventoryItemId: marisOtter.id, quantity: 20 },
-          { inventoryItemId: keyworth.id, quantity: 3 },
-          { inventoryItemId: goldings.id, quantity: 2 },
+          { companyId, inventoryItemId: malt1.id, quantity: 160 },
+          { companyId, inventoryItemId: marisOtter.id, quantity: 20 },
+          { companyId, inventoryItemId: keyworth.id, quantity: 3 },
+          { companyId, inventoryItemId: goldings.id, quantity: 2 },
         ],
       },
     },
@@ -171,6 +186,7 @@ async function main() {
   for (const c of customers) {
     await prisma.customer.create({
       data: {
+        companyId,
         name: c.name,
         email: c.email,
         phone: c.phone ?? null,
@@ -182,19 +198,13 @@ async function main() {
 
   // ---------------- Company + team ----------------
   console.log("Seeding company + user…");
-  const company = await prisma.company.create({
-    data: {
-      name: "Macintosh Ales",
-      email: "dpullen19@gmail.com",
-    },
-  });
   await prisma.user.create({
     data: {
+      companyId,
       name: "Dave Pullen",
       email: "dpullen19@gmail.com",
       role: "OWNER",
       passwordHash: await bcrypt.hash(DEMO_PASSWORD, 10),
-      companyId: company.id,
     },
   });
 

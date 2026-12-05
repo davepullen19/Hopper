@@ -1,0 +1,35 @@
+import type { Prisma } from "@prisma/client";
+
+export async function getPackagingProgress(db: Prisma.TransactionClient, companyId: string, batchId: string) {
+  const events = await db.batchEvent.findMany({
+    where: { companyId, batchId, type: { in: ["PACKAGED", "NOTE_ADDED"] } },
+    select: { type: true, metadata: true },
+  });
+  const products = await db.product.findMany({
+    where: { companyId, id: { in: events.flatMap(({ metadata }) =>
+      metadata && typeof metadata === "object" && !Array.isArray(metadata) && typeof metadata.productId === "string" ? [metadata.productId] : []
+    ) } },
+    select: { id: true, taxableVolumeL: true },
+  });
+  const volumes = new Map(products.map(({ id, taxableVolumeL }) => [id, taxableVolumeL]));
+  const unitsByProduct: Record<string, number> = Object.create(null);
+  let packagedL = 0;
+  let lossL = 0;
+  let volumeKnown = true;
+  for (const { type, metadata } of events) {
+    if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) continue;
+    if (metadata.action === "transfer" && typeof metadata.lossL === "number") lossL += metadata.lossL;
+    if (type !== "PACKAGED" || typeof metadata.productId !== "string" || typeof metadata.units !== "number") continue;
+    const { productId, units } = metadata;
+    unitsByProduct[productId] = (unitsByProduct[productId] ?? 0) + units;
+    const unitVolume = "unitVolumeL" in metadata ? metadata.unitVolumeL : volumes.get(productId);
+    if (typeof unitVolume === "number" && unitVolume > 0) packagedL += unitVolume * units;
+    else volumeKnown = false;
+  }
+  return { unitsByProduct, packagedL, lossL, volumeKnown };
+}
+
+export function remainingBeer(actualVolume: number | null, progress: Awaited<ReturnType<typeof getPackagingProgress>>) {
+  if (actualVolume === null || !progress.volumeKnown) return null;
+  return Math.max(0, actualVolume - progress.packagedL - progress.lossL);
+}

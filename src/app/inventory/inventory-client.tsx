@@ -321,7 +321,7 @@ export function InventoryClient({ items }: { items: InventoryItem[] }) {
     { accessorKey: "category", header: "Category" },
     {
       id: "onHand",
-      header: "On hand",
+      header: "Available",
       cell: ({ row }) => {
         const i = row.original;
         const low = i.reorderThreshold > 0 && i.currentQuantity <= i.reorderThreshold;

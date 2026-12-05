@@ -1,57 +1,83 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { Menu, X, Beer, LogOut } from "lucide-react";
+import Link, { useLinkStatus } from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { Menu, X, LogOut, LoaderCircle } from "lucide-react";
 
 import { cn, humanize } from "@/lib/utils";
-import { navItems } from "@/lib/nav";
+import { navGroups } from "@/lib/nav";
 import { Button } from "@/components/ui/button";
 import { signOut } from "@/app/actions/auth";
 import type { CurrentUser } from "@/lib/auth";
 
+function NavLinkStatus() {
+  const { pending } = useLinkStatus();
+  return (
+    <span role="status" className="ml-auto">
+      {pending && (
+        <>
+          <LoaderCircle aria-hidden="true" className="h-4 w-4 motion-safe:animate-spin" />
+          <span className="sr-only">Loading page</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+const eagerRoutes = new Set(["/", "/batches", "/inventory", "/orders"]);
+
 function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
+  const router = useRouter();
   return (
-    <nav className="flex flex-col gap-1 px-3">
-      {navItems.map((item) => {
-        const active =
-          item.href === "/"
-            ? pathname === "/"
-            : pathname.startsWith(item.href);
-        const Icon = item.icon;
-        return (
-          <Link
-            key={item.href}
-            href={item.href}
-            onClick={onNavigate}
-            className={cn(
-              "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-              active
-                ? "bg-primary text-primary-foreground"
-                : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-            )}
-          >
-            <Icon className="h-4 w-4" />
-            {item.label}
-          </Link>
-        );
-      })}
+    <nav aria-label="Main navigation" className="space-y-5 px-3">
+      {navGroups.map(({ label, items }) => (
+        <div key={label} role="group" aria-label={label} className="space-y-1">
+          <p aria-hidden="true" className="px-2.5 pb-0.5 text-xs font-medium text-muted-foreground">
+            {label}
+          </p>
+          {items.map(({ href, icon: Icon, label }) => {
+            const active = pathname === href || (href !== "/" && pathname.startsWith(href + "/"));
+
+            function prefetchDestination() {
+              if (pathname !== href && !eagerRoutes.has(href)) {
+                router.prefetch(href);
+              }
+            }
+
+            return (
+              <Link
+                key={href}
+                href={href}
+                prefetch={pathname !== href && eagerRoutes.has(href)}
+                onMouseEnter={prefetchDestination}
+                onFocus={prefetchDestination}
+                onNavigate={onNavigate}
+                aria-current={pathname === href ? "page" : undefined}
+                className={cn(
+                  "flex min-h-9 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  active
+                    ? "bg-accent font-semibold text-accent-foreground"
+                    : "font-medium text-muted-foreground hover:bg-muted hover:text-foreground",
+                )}
+              >
+                <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+                {label}
+                <NavLinkStatus />
+              </Link>
+            );
+          })}
+        </div>
+      ))}
     </nav>
   );
 }
 
-function Brand() {
+function Brand({ breweryName }: { breweryName: string }) {
   return (
-    <div className="flex items-center gap-2 px-6 py-5">
-      <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary text-primary-foreground">
-        <Beer className="h-5 w-5" />
-      </div>
-      <div className="leading-tight">
-        <div className="font-semibold">Hopper</div>
-        <div className="text-xs text-muted-foreground">Brewery operations</div>
-      </div>
+    <div className="min-w-0 break-words px-5 py-5 font-semibold leading-tight">
+      {breweryName}
     </div>
   );
 }
@@ -92,19 +118,20 @@ export function AppShell({
   user: CurrentUser;
 }) {
   const pathname = usePathname();
+  const breweryName = user?.company?.name.trim() || "Hopper";
   const [mobileOpen, setMobileOpen] = useState(false);
 
   // Auth pages render without the app chrome.
-  if (pathname === "/sign-in") {
+  if (pathname === "/sign-in" || pathname === "/sign-up") {
     return <>{children}</>;
   }
 
   return (
     <div className="flex min-h-screen">
       {/* Desktop sidebar */}
-      <aside className="hidden w-64 shrink-0 border-r bg-card md:block">
+      <aside className="hidden w-56 shrink-0 border-r bg-background md:block">
         <div className="sticky top-0 flex h-screen flex-col">
-          <Brand />
+          <Brand breweryName={breweryName} />
           <div className="flex-1 overflow-y-auto pb-6">
             <NavLinks />
           </div>
@@ -119,9 +146,9 @@ export function AppShell({
             className="absolute inset-0 bg-black/60"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="absolute left-0 top-0 flex h-full w-64 flex-col border-r bg-card">
+          <aside className="absolute left-0 top-0 flex h-full w-64 flex-col border-r bg-background">
             <div className="flex items-center justify-between">
-              <Brand />
+              <Brand breweryName={breweryName} />
               <Button
                 variant="ghost"
                 size="icon"
@@ -131,7 +158,7 @@ export function AppShell({
                 <X className="h-5 w-5" />
               </Button>
             </div>
-            <div className="flex-1 overflow-y-auto">
+            <div className="flex-1 overflow-y-auto pb-5">
               <NavLinks onNavigate={() => setMobileOpen(false)} />
             </div>
             <UserMenu user={user} />
@@ -140,7 +167,7 @@ export function AppShell({
       )}
 
       {/* Main */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col bg-card">
         <header className="flex items-center gap-3 border-b bg-card px-4 py-3 md:hidden">
           <Button
             variant="ghost"
@@ -149,9 +176,9 @@ export function AppShell({
           >
             <Menu className="h-5 w-5" />
           </Button>
-          <span className="font-semibold">Hopper</span>
+          <span className="min-w-0 break-words font-semibold">{breweryName}</span>
         </header>
-        <main className="flex-1 overflow-x-hidden p-4 md:p-8">{children}</main>
+        <main className="flex-1 overflow-x-hidden p-4 sm:p-6 lg:px-8">{children}</main>
       </div>
     </div>
   );

@@ -1,3 +1,4 @@
+import { requireWebUser } from "@/lib/auth";
 import Link from "next/link";
 import { Landmark, AlertTriangle } from "lucide-react";
 
@@ -31,8 +32,10 @@ import {
 export const dynamic = "force-dynamic";
 
 export default async function DutyPage() {
+  const { companyId } = await requireWebUser();
   const [records, products] = await Promise.all([
     prisma.dutyRecord.findMany({
+      where: { companyId },
       orderBy: { dutyPointDate: "desc" },
       include: {
         product: { select: { name: true } },
@@ -40,7 +43,7 @@ export default async function DutyPage() {
       },
     }),
     prisma.product.findMany({
-      where: { active: true },
+      where: { companyId, active: true },
       orderBy: { name: "asc" },
     }),
   ]);
@@ -67,7 +70,7 @@ export default async function DutyPage() {
         description={`UK beer duty owed at the point of packaging. Rates effective ${DUTY_RATES_EFFECTIVE}.`}
       />
 
-      <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+      <div className="mb-4 flex items-start gap-2 rounded-lg border border-yellow-300 bg-yellow-50 dark:border-yellow-900 dark:bg-yellow-950 p-3 text-sm text-foreground">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
         <p>
           Estimate to support your HMRC Alcohol Duty Return — <strong>not tax

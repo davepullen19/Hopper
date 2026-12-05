@@ -84,6 +84,106 @@ Open http://localhost:3000.
 | `npm run db:reset` | Drop, re-migrate and re-seed |
 | `npm run db:studio` | Open Prisma Studio |
 
+## iOS API
+
+The native client uses the same Hopper accounts and database as the web app. Use
+the deployed HTTPS origin on an iPhone. The local server at
+`http://localhost:3000` is available from the development Mac.
+
+| Method and path | Request | Response |
+|-----------------|---------|----------|
+| `POST /api/v1/auth/sign-in` | JSON with `email` and `password` | `accessToken`, `tokenType`, `expiresIn` (seconds), and `user` with `id`, `name`, `email`, and `role` |
+| `GET /api/v1/inventory` | Optional `q` (name search), `type`, `limit`, and `offset` | Inventory items with quantities and units |
+| `GET /api/v1/batches` | Optional `limit` and `offset` | Planned, brewed, fermenting, and conditioning batches |
+| `POST /api/v1/batches` | JSON with `code`, `name`, `plannedVolume` (liters), and optional `vessel` and `notes` | 201 with the new planned batch's `id` |
+| `GET /api/v1/tanks?code=FV-03` | Permanent vessel code | Current batch and available planned batches |
+| `POST /api/v1/tanks` | JSON with `vessel` and `batchId` | Starts the planned batch in the selected tank |
+| `GET /api/v1/dispatch?lot=<id>` | Packaging lot ID | Batch, cask or keg product, and matching allocated orders |
+| `POST /api/v1/dispatch` | JSON with a client-generated UUID `id`, `orderId`, `lotId`, and whole-unit `quantity` | Records the lot and quantity against the order |
+
+Send `Authorization: Bearer <accessToken>` on inventory and batch requests.
+Owners, admins, and brewers can create batches. Other roles receive 403, and
+an existing batch code returns 409. Store the
+token in the iOS Keychain and prompt for sign-in again after expiry. List
+responses use `{ "items": [...], "nextOffset": null }`; pass a non-null
+`nextOffset` as the next request's `offset`. The default page size is 50,
+with a maximum of 100. Dates are ISO 8601 strings.
+
+Errors use `{ "error": { "code": "...", "message": "..." } }`. Invalid
+input returns 400, and invalid credentials or bearer tokens return 401.
+Apply sign-in rate limiting at the hosting layer before exposing the API publicly.
+
+### Labels and dispatch
+
+- In **Settings → Brewery setup**, register each tank with a permanent code,
+  name, and capacity. Use the same code for any existing tank label. Print a
+  permanent QR label from the register and put it on the tank. Scan it from
+  the iPhone app's **Scan** tab to view the current batch or start a planned
+  batch in an empty tank that is in service.
+- After packaging casks or kegs, open the batch's **Packaging lot labels** and
+  print a copy of the appropriate label for each unit. All units in the same
+  packaging lot share the same label.
+- Allocate the customer order in Hopper. Scan the lot label on the iPhone,
+  select the order, and enter the number of units going out. The order and lot
+  pages show the dispatch record. Allocation already deducts stock, so the
+  scan records traceability. Use **Fulfill** on the order to complete it.
+### Brewery workspaces
+
+A new brewery owner can use **Set up a new brewery** on the web sign-in page.
+Owners and admins add teammates in **Settings → Team** and set their initial
+password. Team members use the same credentials in the web and iPhone apps.
+Each login belongs to one brewery. The team can reuse codes and SKUs that other
+breweries already use.
+
+For an existing single-brewery database, stop the older application, take a
+database backup, and apply the upgrade before starting this version:
+
+```bash
+npx prisma db execute --schema prisma/schema.prisma --file prisma/upgrades/multi-company.sql
+npx prisma generate
+```
+
+The SQL upgrade expects the previous schema with tanks, dispatch and code
+prefixes. It assigns all existing operational data to the original company,
+keeps human-readable codes, and enables its legacy tank labels. It rolls back
+if more than one company profile already exists so company ownership can be
+assigned explicitly. For a new empty database, use `npm run db:push`.
+
+Newly printed tank labels identify the brewery as well as the tank. The
+original brewery can keep using its previously printed labels.
+
+For an existing database, add the planned packaging date before deploying the
+updated dashboard:
+
+```bash
+npx prisma db execute --schema prisma/schema.prisma --file prisma/upgrades/planned-packaging-date.sql
+```
+
+For container tracking on an existing database, apply the additive upgrade:
+
+```bash
+npx prisma db execute --schema prisma/schema.prisma --file prisma/upgrades/container-tracking.sql
+```
+
+In **Containers**, register each reusable cask or keg and print its QR label
+from a Hopper URL reachable by the crew's phones. Scan with the phone camera to
+open the container in Hopper web. Record a fill against an existing packaging
+lot, dispatch to an allocated order, and record the empty return when it comes
+back. The order and container history link to each other. Packaging and order
+allocation continue to record the beer quantities.
+
+For Leads on an existing database, apply the additive upgrade:
+
+```bash
+npx prisma db execute --schema prisma/schema.prisma --file prisma/upgrades/leads.sql
+```
+
+For packaging targets and tank cleaning on an existing database, apply:
+
+```bash
+npx prisma db execute --schema prisma/schema.prisma --file prisma/upgrades/production-workflow.sql
+```
+
 ## Data model
 
 10 models, all in `prisma/schema.prisma`:
