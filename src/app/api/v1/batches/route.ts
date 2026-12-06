@@ -4,11 +4,26 @@ import { ACTIVE_BATCH_STATUSES, createPlannedBatch } from "@/lib/batches";
 import { newBatchSchema } from "@/lib/validations";
 import { MissingCodeError, previewBatchCode } from "@/lib/brewery-codes";
 import { mobileError, mobileJson, mobileList, mobilePagination, mobileRoute } from "@/lib/mobile-api";
+import { getPackagingProgress, remainingBeer } from "@/lib/production";
 
 export const GET = mobileRoute(async (request, user) => {
   const params = new URL(request.url).searchParams;
   if (params.get("previewCode") === "1") {
     return mobileJson({ code: await previewBatchCode(user.companyId) });
+  }
+  const packagingBatchId = params.get("packagingBatchId");
+  if (packagingBatchId) {
+    const batch = await prisma.batch.findUnique({
+      where: { id: packagingBatchId, companyId: user.companyId },
+      select: { actualVolume: true },
+    });
+    if (!batch) return mobileError(404, "batch_missing", "Batch not found.");
+    const progress = await getPackagingProgress(prisma, user.companyId, packagingBatchId);
+    return mobileJson({
+      actualVolume: batch.actualVolume,
+      packagedL: progress.volumeKnown ? progress.packagedL : null,
+      remainingL: remainingBeer(batch.actualVolume, progress),
+    });
   }
   const parsed = mobilePagination.safeParse(Object.fromEntries(params));
   if (!parsed.success) {

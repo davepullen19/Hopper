@@ -5,9 +5,35 @@ import { z } from "zod";
 import { mobileError, mobileJson, mobileRoute } from "@/lib/mobile-api";
 import { lookUpTank, startBatchInTank, traceabilityError } from "@/lib/traceability";
 import { tankCode } from "@/lib/tanks";
+import { prisma } from "@/lib/db";
+import { ACTIVE_BATCH_STATUSES } from "@/lib/batches";
 
 export const GET = mobileRoute(async (request, user) => {
-  const label = new URL(request.url).searchParams.get("code");
+  const params = new URL(request.url).searchParams;
+  if (params.get("directory") === "1") {
+    const [tanks, batches] = await Promise.all([
+      prisma.tank.findMany({
+        where: { companyId: user.companyId },
+        orderBy: { code: "asc" },
+        select: { code: true, name: true, capacityL: true, inService: true, cleaningDueAt: true },
+      }),
+      prisma.batch.findMany({
+        where: { companyId: user.companyId, vessel: { not: null }, status: { in: ACTIVE_BATCH_STATUSES } },
+        orderBy: { code: "asc" },
+        select: { id: true, code: true, name: true, status: true, vessel: true, plannedVolume: true, actualVolume: true },
+      }),
+    ]);
+    const assignments = new Map<string, typeof batches>();
+    for (const batch of batches) {
+      const code = batch.vessel?.trim().toUpperCase();
+      if (!code) continue;
+      const occupants = assignments.get(code) ?? [];
+      occupants.push(batch);
+      assignments.set(code, occupants);
+    }
+    return mobileJson({ items: tanks.map((tank) => ({ ...tank, batches: assignments.get(tank.code) ?? [] })) });
+  }
+  const label = params.get("code");
   const parts = label?.split(":") ?? [];
   if (parts.length === 2 && parts[0] !== user.companyId) {
     return mobileError(404, "tank_missing", "This tank label belongs to another brewery.");

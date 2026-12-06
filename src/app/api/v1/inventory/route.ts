@@ -6,6 +6,7 @@ import { mobileError, mobileList, mobilePagination, mobileRoute } from "@/lib/mo
 const query = mobilePagination.extend({
   q: z.string().trim().max(100).optional(),
   type: z.nativeEnum(InventoryType).optional(),
+  low: z.literal("1").optional(),
 });
 
 export const GET = mobileRoute(async (request, user) => {
@@ -14,9 +15,17 @@ export const GET = mobileRoute(async (request, user) => {
     return mobileError(400, "invalid_query", "Invalid inventory filters or pagination.");
   }
 
-  const { q, type, limit, offset } = parsed.data;
+  const { q, type, low, limit, offset } = parsed.data;
   const items = await prisma.inventoryItem.findMany({
-    where: { companyId: user.companyId, type, name: q ? { contains: q, mode: "insensitive" } : undefined },
+    where: {
+      companyId: user.companyId,
+      type,
+      name: q ? { contains: q, mode: "insensitive" } : undefined,
+      ...(low && {
+        reorderThreshold: { gt: 0 },
+        currentQuantity: { lte: prisma.inventoryItem.fields.reorderThreshold },
+      }),
+    },
     orderBy: [{ name: "asc" }, { id: "asc" }],
     skip: offset,
     take: limit + 1,

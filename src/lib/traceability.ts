@@ -94,6 +94,9 @@ export function startBatchInTank(companyId: string, vessel: string, input: strin
     if (!tank.inService) {
       throw new TraceabilityError(409, "tank_out_of_service", "This tank is out of service.");
     }
+    if (tank.cleaningDueAt) {
+      throw new TraceabilityError(409, "tank_needs_cleaning", "Complete the tank cleaning before assigning or starting a batch.");
+    }
     if (occupant && occupant.id !== batchId) {
       throw new TraceabilityError(409, "tank_occupied", "This tank already has an active batch.");
     }
