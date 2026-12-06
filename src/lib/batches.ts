@@ -43,3 +43,90 @@ export async function validateBatchReferences(
   if (recipeId) await db.recipe.findUniqueOrThrow({ where: { id: recipeId, companyId } });
   if (productId) await db.product.findUniqueOrThrow({ where: { id: productId, companyId } });
 }
+
+export const ADVANCEABLE_BATCH_STAGES = ["PLANNED", "BREWED", "FERMENTING"] as const;
+
+export function advanceBatchStage(companyId: string, batchId: string, from: typeof ADVANCEABLE_BATCH_STAGES[number]) {
+  if (from === "PLANNED") return startPlannedBatch(companyId, batchId);
+  return setBatchStatus(companyId, batchId, from === "BREWED" ? "FERMENTING" : "CONDITIONING", undefined, from);
+}
+
+export function startPlannedBatch(companyId: string, batchId: string) {
+  return prisma.$transaction(async (tx) => {
+    const batch = await tx.batch.findUniqueOrThrow({ where: { companyId, id: batchId } });
+    if (batch.status !== "PLANNED" || batch.emptiedAt) throw new BatchStageConflict("Only planned batches can be started.");
+    if (batch.vessel) await checkTankReady(tx, companyId, batch.vessel, batchId);
+    await tx.batch.update({
+      where: { companyId, id: batchId },
+      data: {
+        status: "BREWED",
+        brewDate: batch.brewDate ?? new Date(),
+      },
+    });
+    await tx.batchEvent.create({
+      data: {
+        companyId,
+        batchId,
+        type: "BREWED",
+        notes: "Batch started / brewed",
+        metadata: { from: batch.status, to: "BREWED" } as Prisma.InputJsonValue,
+      },
+    });
+  }, { isolationLevel: "Serializable" });
+}
+
+export class BatchStageConflict extends Error {}
+export class BatchStageBlocked extends Error {}
+
+export function setBatchStatus(companyId: string, batchId: string, status: BatchStatus, notes?: string, expectedStatus?: BatchStatus) {
+  return prisma.$transaction(async (tx) => {
+    const batch = await tx.batch.findUniqueOrThrow({ where: { companyId, id: batchId } });
+    if (expectedStatus && batch.status !== expectedStatus) throw new BatchStageConflict();
+    if (batch.emptiedAt && status !== "COMPLETE" && status !== "DUMPED") throw new BatchStageBlocked("This tank has already been emptied.");
+    if (batch.vessel && status !== batch.status) {
+      if (ACTIVE_BATCH_STATUSES.includes(status) && status !== "PLANNED") {
+        await checkTankReady(tx, companyId, batch.vessel, batchId);
+      } else if (batch.status !== "PLANNED") {
+        const tank = await tx.tank.findUnique({
+          where: { companyId_code: { companyId, code: batch.vessel.trim().toUpperCase() } },
+        });
+        if (tank) throw new BatchStageBlocked("Use Empty tank to close this batch and start the cleaning checklist.");
+      }
+    }
+    await tx.batch.update({ where: { companyId, id: batchId }, data: { status } });
+    await tx.batchEvent.create({
+      data: {
+        companyId,
+        batchId,
+        type: status === "DUMPED" ? "DUMPED" : "STATUS_CHANGED",
+        notes: notes ?? `Status: ${batch.status} → ${status}`,
+        metadata: { from: batch.status, to: status } as Prisma.InputJsonValue,
+      },
+    });
+  }, { isolationLevel: "Serializable" });
+}
+
+export async function checkTankReady(tx: Prisma.TransactionClient, companyId: string, vessel: string, batchId: string) {
+  const code = vessel.trim().toUpperCase();
+  const tank = await tx.tank.findUnique({ where: { companyId_code: { companyId, code } } });
+  if (!tank) return null;
+  if (!tank.inService) throw new BatchStageBlocked("This tank is out of service.");
+  if (tank.cleaningDueAt && (!tank.causticCompletedAt || !tank.paaCompletedAt)) {
+    throw new BatchStageBlocked("Complete both cleaning steps before using this tank.");
+  }
+  await checkTankVacancy(tx, companyId, code, batchId);
+  return tank;
+}
+
+export async function checkTankVacancy(tx: Prisma.TransactionClient, companyId: string, code: string, batchId: string) {
+  const occupant = await tx.batch.findFirst({
+    where: {
+      companyId,
+      id: { not: batchId },
+      status: { in: ACTIVE_BATCH_STATUSES.filter((status) => status !== "PLANNED") },
+      vessel: { equals: code, mode: "insensitive" },
+    },
+    select: { code: true },
+  });
+  if (occupant) throw new BatchStageBlocked(`This tank is occupied by batch ${occupant.code}.`);
+}

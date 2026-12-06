@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { requireWebUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { ACTIVE_BATCH_STATUSES, createPlannedBatch, validateBatchReferences } from "@/lib/batches";
+import { ACTIVE_BATCH_STATUSES, ADVANCEABLE_BATCH_STAGES, BatchStageConflict, advanceBatchStage, createPlannedBatch, validateBatchReferences, setBatchStatus, checkTankReady, checkTankVacancy } from "@/lib/batches";
 import {
   batchSchema,
   newBatchSchema,
@@ -15,6 +15,7 @@ import {
   batchNoteSchema,
 } from "@/lib/validations";
 import { type ActionResult, toErrorMessage } from "@/lib/action-result";
+import { recordBatchIngredients } from "@/lib/batch-ingredients";
 import { recordMovement } from "@/lib/inventory";
 import { calcDuty, isDraughtPackage, SPR_DISCOUNT_PCT } from "@/lib/duty";
 
@@ -105,35 +106,20 @@ export async function deleteBatch(id: string): Promise<ActionResult> {
 
 // ---------- Batch actions (each writes a BatchEvent) ----------
 
-/** Move PLANNED -> BREWED, stamp brew date. */
-export async function startBatch(batchId: string): Promise<ActionResult> {
+export async function advanceBatch(batchId: string, from: unknown): Promise<ActionResult> {
   const { companyId } = await requireWebUser();
+  const stage = z.enum(ADVANCEABLE_BATCH_STAGES).safeParse(from);
+  if (!stage.success) return { ok: false, error: "Choose a valid batch stage." };
   try {
-    await prisma.$transaction(async (tx) => {
-      const batch = await tx.batch.findUniqueOrThrow({ where: { companyId, id: batchId } });
-      if (batch.status !== "PLANNED" || batch.emptiedAt) throw new Error("Only planned batches can be started.");
-      if (batch.vessel) await checkTankReady(tx, companyId, batch.vessel, batchId);
-      await tx.batch.update({
-        where: { companyId, id: batchId },
-        data: {
-          status: "BREWED",
-          brewDate: batch.brewDate ?? new Date(),
-        },
-      });
-      await tx.batchEvent.create({
-        data: {
-          companyId,
-          batchId,
-          type: "BREWED",
-          notes: "Batch started / brewed",
-          metadata: { from: batch.status, to: "BREWED" } as Prisma.InputJsonValue,
-        },
-      });
-    }, { isolationLevel: "Serializable" });
+    await advanceBatchStage(companyId, batchId, stage.data);
     revalidateBatches(batchId);
     return { ok: true };
-  } catch (e) {
-    return { ok: false, error: toErrorMessage(e) };
+  } catch (error) {
+    if (error instanceof BatchStageConflict ||
+        (error && typeof error === "object" && "code" in error && error.code === "P2034")) {
+      return { ok: false, error: "The batch stage may have changed. Review its current stage before trying again." };
+    }
+    return { ok: false, error: toErrorMessage(error) };
   }
 }
 
@@ -145,47 +131,7 @@ export async function startBatch(batchId: string): Promise<ActionResult> {
 export async function consumeIngredients(batchId: string): Promise<ActionResult> {
   const { companyId } = await requireWebUser();
   try {
-    await prisma.$transaction(async (tx) => {
-      const batch = await tx.batch.findUniqueOrThrow({
-        where: { companyId, id: batchId },
-        include: { recipe: { include: { ingredients: true } } },
-      });
-      if (!batch.recipe)
-        throw new Error("Batch has no linked recipe to consume from.");
-      const ingredients = batch.recipe.ingredients;
-      if (ingredients.length === 0)
-        throw new Error("Recipe has no ingredients.");
-
-      const scale =
-        batch.recipe.targetBatchVolume > 0
-          ? batch.plannedVolume / batch.recipe.targetBatchVolume
-          : 1;
-
-      const consumed: { itemId: string; quantity: number }[] = [];
-      for (const ing of ingredients) {
-        const qty = ing.quantity * scale;
-        await recordMovement(tx, companyId, {
-          inventoryItemId: ing.inventoryItemId,
-          type: "CONSUME",
-          quantity: qty,
-          notes: `Consumed for batch ${batch.code}`,
-          batchId,
-        });
-        consumed.push({ itemId: ing.inventoryItemId, quantity: qty });
-      }
-
-      await tx.batchEvent.create({
-        data: {
-          companyId,
-          batchId,
-          type: "INGREDIENT_CONSUMED",
-          notes: `Consumed ${ingredients.length} ingredient(s) at ${scale.toFixed(
-            2
-          )}× recipe scale`,
-          metadata: { scale, consumed } as Prisma.InputJsonValue,
-        },
-      });
-    });
+    await recordBatchIngredients(companyId, batchId);
     revalidateBatches(batchId);
     return { ok: true };
   } catch (e) {
@@ -200,30 +146,7 @@ export async function changeBatchStatus(input: unknown): Promise<ActionResult> {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
   const { batchId, status, notes } = parsed.data;
   try {
-    await prisma.$transaction(async (tx) => {
-      const batch = await tx.batch.findUniqueOrThrow({ where: { companyId, id: batchId } });
-      if (batch.emptiedAt && status !== "COMPLETE" && status !== "DUMPED") throw new Error("This tank has already been emptied.");
-      if (batch.vessel && status !== batch.status) {
-        if (ACTIVE_BATCH_STATUSES.includes(status) && status !== "PLANNED") {
-          await checkTankReady(tx, companyId, batch.vessel, batchId);
-        } else if (batch.status !== "PLANNED") {
-          const tank = await tx.tank.findUnique({
-            where: { companyId_code: { companyId, code: batch.vessel.trim().toUpperCase() } },
-          });
-          if (tank) throw new Error("Use Empty tank to close this batch and start the cleaning checklist.");
-        }
-      }
-      await tx.batch.update({ where: { companyId, id: batchId }, data: { status } });
-      await tx.batchEvent.create({
-        data: {
-          companyId,
-          batchId,
-          type: status === "DUMPED" ? "DUMPED" : "STATUS_CHANGED",
-          notes: notes ?? `Status: ${batch.status} → ${status}`,
-          metadata: { from: batch.status, to: status } as Prisma.InputJsonValue,
-        },
-      });
-    }, { isolationLevel: "Serializable" });
+    await setBatchStatus(companyId, batchId, status, notes);
     revalidateBatches(batchId);
     return { ok: true };
   } catch (e) {
@@ -400,31 +323,6 @@ export async function addBatchNote(input: unknown): Promise<ActionResult> {
   } catch (e) {
     return { ok: false, error: toErrorMessage(e) };
   }
-}
-
-async function checkTankReady(tx: Prisma.TransactionClient, companyId: string, vessel: string, batchId: string) {
-  const code = vessel.trim().toUpperCase();
-  const tank = await tx.tank.findUnique({ where: { companyId_code: { companyId, code } } });
-  if (!tank) return null;
-  if (!tank.inService) throw new Error("This tank is out of service.");
-  if (tank.cleaningDueAt && (!tank.causticCompletedAt || !tank.paaCompletedAt)) {
-    throw new Error("Complete both cleaning steps before using this tank.");
-  }
-  await checkTankVacancy(tx, companyId, code, batchId);
-  return tank;
-}
-
-async function checkTankVacancy(tx: Prisma.TransactionClient, companyId: string, code: string, batchId: string) {
-  const occupant = await tx.batch.findFirst({
-    where: {
-      companyId,
-      id: { not: batchId },
-      status: { in: ACTIVE_BATCH_STATUSES.filter((status) => status !== "PLANNED") },
-      vessel: { equals: code, mode: "insensitive" },
-    },
-    select: { code: true },
-  });
-  if (occupant) throw new Error(`This tank is occupied by batch ${occupant.code}.`);
 }
 
 async function markCleaningDue(tx: Prisma.TransactionClient, companyId: string, vessel: string | null, batchId: string) {

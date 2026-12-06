@@ -6,8 +6,6 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
-  Play,
-  FlaskConical,
   MoveRight,
   Gauge,
   StickyNote,
@@ -34,8 +32,6 @@ import {
 } from "@/components/ui/select";
 import type { ActionResult } from "@/lib/action-result";
 import {
-  startBatch,
-  consumeIngredients,
   changeBatchStatus,
   recordYield,
   addBatchNote,
@@ -54,11 +50,9 @@ const STATUSES = [
 export function BatchActions({
   batchId,
   status,
-  hasRecipe,
 }: {
   batchId: string;
   status: string;
-  hasRecipe: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -95,32 +89,12 @@ export function BatchActions({
         <CardTitle>Actions</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-2">
-        {status === "PLANNED" && (
-          <Button
-            disabled={pending}
-            onClick={() => run(() => startBatch(batchId), "Batch started")}
-          >
-            <Play className="h-4 w-4" /> Start brew
-          </Button>
-        )}
-
-        <Button
-          variant="outline"
-          disabled={pending || !hasRecipe}
-          title={hasRecipe ? "" : "Link a recipe first"}
-          onClick={() =>
-            run(() => consumeIngredients(batchId), "Ingredients consumed")
-          }
-        >
-          <FlaskConical className="h-4 w-4" /> Consume ingredients
-        </Button>
-
         <Button
           variant="outline"
           disabled={pending}
           onClick={() => setStatusOpen(true)}
         >
-          <MoveRight className="h-4 w-4" /> Change status
+          <MoveRight className="h-4 w-4" /> Change status manually
         </Button>
 
         <Button
