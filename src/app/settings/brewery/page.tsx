@@ -1,11 +1,13 @@
 import { TankCleaning } from "@/components/tank-cleaning";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
+import { BatchStatusBadge } from "@/components/status-badge";
 import { PageHeader } from "@/components/page-header";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { requireWebUser, isAdminRole } from "@/lib/auth";
 import { ACTIVE_BATCH_STATUSES } from "@/lib/batches";
 import { prisma } from "@/lib/db";
+import { getPackagingProgress, remainingBeer } from "@/lib/production";
 import { formatNumber } from "@/lib/utils";
 import { TankDialog } from "./tank-dialog";
 
@@ -16,18 +18,29 @@ export default async function BrewerySetupPage() {
     prisma.batch.findMany({
       where: { companyId, status: { in: ACTIVE_BATCH_STATUSES }, vessel: { not: null } },
       orderBy: { code: "asc" },
-      select: { id: true, code: true, name: true, vessel: true },
+      select: { id: true, code: true, name: true, vessel: true, status: true, actualVolume: true },
     }),
   ]);
   const canEdit = isAdminRole(role);
+  const tankCodes = new Set(tanks.map(({ code }) => code));
   const batchesByTank = new Map<string, typeof batches>();
   for (const batch of batches) {
     if (!batch.vessel) continue;
-    const code = batch.vessel.toUpperCase();
+    const code = batch.vessel.trim().toUpperCase();
+    if (!tankCodes.has(code)) continue;
     const occupants = batchesByTank.get(code) ?? [];
     occupants.push(batch);
     batchesByTank.set(code, occupants);
   }
+
+  const remainingByBatch = new Map(await Promise.all(
+    Array.from(batchesByTank.values()).flat()
+      .filter((batch) => batch.status !== "PLANNED" && batch.actualVolume !== null)
+      .map(async (batch) => [
+        batch.id,
+        remainingBeer(batch.actualVolume, await getPackagingProgress(prisma, companyId, batch.id)),
+      ] as const),
+  ));
 
   return (
     <div className="space-y-4">
@@ -71,11 +84,25 @@ export default async function BrewerySetupPage() {
                         {occupants.length === 0 ? "Empty" : (
                           <div className="grid gap-1">
                             {occupants.length > 1 && <Badge variant="warning">Multiple assignments</Badge>}
-                            {occupants.map((batch) => (
-                              <Link key={batch.id} href={`/batches/${batch.id}`} className="underline">
-                                {batch.code} · {batch.name}
-                              </Link>
-                            ))}
+                            {occupants.map((batch) => {
+                              const remaining = remainingByBatch.get(batch.id);
+                              return (
+                                <div key={batch.id}>
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                    <Link href={`/batches/${batch.id}`} className="underline">
+                                      {batch.code} · {batch.name}
+                                    </Link>
+                                    <BatchStatusBadge status={batch.status} />
+                                  </div>
+                                  <p className="text-xs text-muted-foreground">
+                                    {batch.status === "PLANNED" ? "Tank reserved for this batch"
+                                      : remaining != null ? `${formatNumber(remaining)} L remaining to package`
+                                      : batch.actualVolume === null ? "Actual yield needed to show litres remaining"
+                                      : "Pack size volume needed to show litres remaining"}
+                                  </p>
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
                       </TableCell>

@@ -28,6 +28,7 @@ const startInput = z.union([
   z.object({ vessel: tankCode, batchId: z.string().cuid() }).strict(),
   z.object({
     vessel: tankCode,
+    planOnly: z.literal(true).optional(),
     newBatch: newBatchSchema.pick({ code: true, name: true, plannedVolume: true }),
   }).strict(),
 ]);
@@ -37,7 +38,10 @@ export const POST = mobileRoute(async (request, user) => {
   if (!input.success) return mobileError(400, "invalid_batch", "Choose a tank and an existing batch, or enter a name and positive volume for a new batch.");
   const { data } = input;
   try {
-    return mobileJson(await startBatchInTank(user.companyId, data.vessel, "newBatch" in data ? data.newBatch : data.batchId));
+    const batch = "newBatch" in data
+      ? await startBatchInTank(user.companyId, data.vessel, data.newBatch, data.planOnly)
+      : await startBatchInTank(user.companyId, data.vessel, data.batchId);
+    return mobileJson(batch);
   } catch (error) {
     if (error instanceof MissingCodeError) return mobileError(400, "missing_code", error.message);
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {

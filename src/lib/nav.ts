@@ -4,6 +4,7 @@ import {
   ClipboardList,
   Boxes,
   Package,
+  PackageCheck,
   ArrowLeftRight,
   FlaskConical,
   Users,
@@ -29,6 +30,7 @@ export const navGroups: { label: string; items: NavItem[] }[] = [
     label: "Production",
     items: [
       { href: "/batches", label: "Batches", icon: FlaskConical },
+      { href: "/packaging", label: "Packaging", icon: PackageCheck },
       { href: "/recipes", label: "Recipes", icon: ClipboardList },
       { href: "/products", label: "Products", icon: Beer },
       { href: "/inventory", label: "Inventory", icon: Boxes },

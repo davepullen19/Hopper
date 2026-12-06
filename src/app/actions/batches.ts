@@ -22,7 +22,7 @@ import { getPackagingProgress, remainingBeer } from "@/lib/production";
 
 function revalidateBatches(id?: string) {
   revalidatePath("/batches");
-  if (id) revalidatePath(`/batches/${id}`);
+  if (id) revalidatePath(`/batches/${id}`, "layout");
   revalidatePath("/inventory");
   revalidatePath("/stock-movements");
   revalidatePath("/settings/brewery");

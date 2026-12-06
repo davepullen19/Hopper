@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import Link from "next/link";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 
@@ -13,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
@@ -57,14 +59,16 @@ export function BatchDialog({
   batch,
   nextBatchCode,
   recipes,
-  products,
+  tanks = [],
+  products = [],
   open,
   onOpenChange,
 }: {
   batch?: BatchDefaults;
   nextBatchCode?: string | null;
   recipes: RecipeOption[];
-  products: ProductOption[];
+  tanks?: { code: string; label: string; inService: boolean }[];
+  products?: ProductOption[];
   open: boolean;
   onOpenChange: (o: boolean) => void;
 }) {
@@ -100,7 +104,7 @@ export function BatchDialog({
     setValue("recipeId", id);
     const recipe = recipes.find((r) => r.id === id);
     if (recipe) {
-      if (recipe.productId) setValue("productId", recipe.productId);
+      if (batch && recipe.productId) setValue("productId", recipe.productId);
       if (!watch("plannedVolume"))
         setValue("plannedVolume", recipe.targetBatchVolume);
     }
@@ -124,7 +128,7 @@ export function BatchDialog({
       ? await updateBatch(batch.id, values)
       : await createBatch(values);
     if (res.ok) {
-      toast.success(batch ? "Batch updated" : "Batch created");
+      toast.success(batch ? "Batch updated" : "Planned batch created");
       reset();
       changeOpen(false);
       router.refresh();
@@ -138,6 +142,7 @@ export function BatchDialog({
       <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle>{batch ? "Edit batch" : "New batch"}</DialogTitle>
+          {!batch && <DialogDescription>New batches start as Planned.</DialogDescription>}
         </DialogHeader>
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <div className="grid grid-cols-2 gap-4">
@@ -166,7 +171,7 @@ export function BatchDialog({
               <Input {...register("name")} placeholder="Hazy Pale #14" />
             </Field>
           </div>
-          <div className="grid grid-cols-2 gap-4">
+          <div className={batch ? "grid grid-cols-2 gap-4" : undefined}>
             <Field label="Recipe">
               <Select
                 value={watch("recipeId") || "none"}
@@ -185,26 +190,28 @@ export function BatchDialog({
                 </SelectContent>
               </Select>
             </Field>
-            <Field label="Product">
-              <Select
-                value={watch("productId") || "none"}
-                onValueChange={(v) =>
-                  setValue("productId", v === "none" ? "" : v)
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="None" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">None</SelectItem>
-                  {products.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
+            {batch && (
+              <Field label="Product">
+                <Select
+                  value={watch("productId") || "none"}
+                  onValueChange={(v) =>
+                    setValue("productId", v === "none" ? "" : v)
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="None" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">None</SelectItem>
+                    {products.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-4">
             <Field
@@ -214,9 +221,28 @@ export function BatchDialog({
             >
               <Input type="number" step="any" {...register("plannedVolume")} />
             </Field>
-            <Field label="Vessel / tank" error={errors.vessel?.message}>
-              <Input {...register("vessel")} placeholder="FV3" />
-            </Field>
+            {batch ? (
+              <Field label="Vessel / tank" error={errors.vessel?.message}>
+                <Input {...register("vessel")} placeholder="FV3" />
+              </Field>
+            ) : (
+              <Field label="Tank" error={errors.vessel?.message}>
+                <Select value={watch("vessel") || "unassigned"} onValueChange={(value) => setValue("vessel", value === "unassigned" ? "" : value)}>
+                  <SelectTrigger aria-label="Tank">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="unassigned">Assign later</SelectItem>
+                    {tanks.map((tank) => (
+                      <SelectItem key={tank.code} value={tank.code} disabled={!tank.inService}>{tank.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {tanks.length > 0
+                  ? <p className="text-xs text-muted-foreground">Shows what’s in each tank now.</p>
+                  : <Link href="/settings/brewery" className="text-xs underline">Register tanks in Brewery setup</Link>}
+              </Field>
+            )}
           </div>
           <Field label="Brew date" error={errors.brewDate?.message}>
             <Input type="date" {...register("brewDate")} />

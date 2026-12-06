@@ -1,5 +1,7 @@
 "use client";
 
+import { batchStatusLabel } from "@/components/status-badge";
+
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -8,7 +10,6 @@ import {
   FlaskConical,
   MoveRight,
   Gauge,
-  PackageCheck,
   StickyNote,
 } from "lucide-react";
 
@@ -31,19 +32,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { humanize } from "@/lib/utils";
 import type { ActionResult } from "@/lib/action-result";
 import {
   startBatch,
   consumeIngredients,
   changeBatchStatus,
   recordYield,
-  packageBatch,
   addBatchNote,
 } from "@/app/actions/batches";
-
-type ProductOption = { id: string; name: string; unitSize: string };
-type ItemOption = { id: string; name: string; unitOfMeasure: string };
 
 const STATUSES = [
   "PLANNED",
@@ -59,21 +55,10 @@ export function BatchActions({
   batchId,
   status,
   hasRecipe,
-  defaultProductId,
-  hasVessel,
-  emptied,
-  products,
-  packagingItems,
 }: {
   batchId: string;
   status: string;
   hasRecipe: boolean;
-  defaultProductId: string | null;
-  plannedVolume: number;
-  hasVessel: boolean;
-  emptied: boolean;
-  products: ProductOption[];
-  packagingItems: ItemOption[];
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -81,18 +66,12 @@ export function BatchActions({
   // dialog open state
   const [statusOpen, setStatusOpen] = useState(false);
   const [yieldOpen, setYieldOpen] = useState(false);
-  const [packageOpen, setPackageOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
 
   // form fields
   const [newStatus, setNewStatus] = useState(status);
   const [statusNote, setStatusNote] = useState("");
   const [actualVolume, setActualVolume] = useState("");
-  const [finalRun, setFinalRun] = useState(false);
-  const [pkgProduct, setPkgProduct] = useState(defaultProductId ?? "");
-  const [pkgUnits, setPkgUnits] = useState("");
-  const [pkgItem, setPkgItem] = useState("");
-  const [pkgPerUnit, setPkgPerUnit] = useState("1");
   const [note, setNote] = useState("");
 
   function run(fn: () => Promise<ActionResult<unknown>>, success: string, onDone?: () => void) {
@@ -109,7 +88,6 @@ export function BatchActions({
     });
   }
 
-  const terminal = emptied || status === "COMPLETE" || status === "DUMPED";
 
   return (
     <Card>
@@ -122,7 +100,7 @@ export function BatchActions({
             disabled={pending}
             onClick={() => run(() => startBatch(batchId), "Batch started")}
           >
-            <Play className="h-4 w-4" /> Start batch (brew)
+            <Play className="h-4 w-4" /> Start brew
           </Button>
         )}
 
@@ -154,14 +132,6 @@ export function BatchActions({
         </Button>
 
         <Button
-          variant="outline"
-          disabled={pending || terminal}
-          onClick={() => { setFinalRun(false); setPackageOpen(true); }}
-        >
-          <PackageCheck className="h-4 w-4" /> Package into finished goods
-        </Button>
-
-        <Button
           variant="ghost"
           disabled={pending}
           onClick={() => setNoteOpen(true)}
@@ -185,7 +155,7 @@ export function BatchActions({
                 <SelectContent>
                   {STATUSES.map((s) => (
                     <SelectItem key={s} value={s}>
-                      {humanize(s)}
+                      {batchStatusLabel(s)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -257,98 +227,6 @@ export function BatchActions({
               }
             >
               Save
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Package */}
-      <Dialog open={packageOpen} onOpenChange={setPackageOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Package into finished goods</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4">
-            <Field label="Finished-goods product" required>
-              <Select value={pkgProduct} onValueChange={setPkgProduct}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Select product" />
-                </SelectTrigger>
-                <SelectContent>
-                  {products.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.name} ({p.unitSize})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field label="Units produced" required>
-              <Input
-                type="number"
-                value={pkgUnits}
-                onChange={(e) => setPkgUnits(e.target.value)}
-                placeholder="480"
-              />
-            </Field>
-            <div className="grid grid-cols-2 gap-4">
-              <Field label="Packaging material (optional)">
-                <Select
-                  value={pkgItem || "none"}
-                  onValueChange={(v) => setPkgItem(v === "none" ? "" : v)}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="None" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">None</SelectItem>
-                    {packagingItems.map((i) => (
-                      <SelectItem key={i.id} value={i.id}>
-                        {i.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-              <Field label="Packaging per unit">
-                <Input
-                  type="number"
-                  step="any"
-                  value={pkgPerUnit}
-                  onChange={(e) => setPkgPerUnit(e.target.value)}
-                />
-              </Field>
-            </div>
-            {!hasVessel && (
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={finalRun} onChange={(event) => setFinalRun(event.target.checked)} />
-                Close batch after this run
-              </label>
-            )}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setPackageOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              disabled={pending}
-              onClick={() =>
-                run(
-                  () =>
-                    packageBatch({
-                      batchId,
-                      productId: pkgProduct,
-                      units: Number(pkgUnits),
-                      finalRun,
-                      packagingItemId: pkgItem || undefined,
-                      packagingPerUnit: Number(pkgPerUnit || 1),
-                    }),
-                  "Packaging run saved",
-                  () => { setPkgUnits(""); setPackageOpen(false); }
-                )
-              }
-            >
-              Package
             </Button>
           </DialogFooter>
         </DialogContent>

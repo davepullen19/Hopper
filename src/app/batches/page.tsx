@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 export default async function BatchesPage() {
   const { companyId } = await requireWebUser();
-  const [batches, recipes, products, nextBatchCode] = await Promise.all([
+  const [batches, recipes, products, nextBatchCode, tanks] = await Promise.all([
     prisma.batch.findMany({
       where: { companyId },
       orderBy: { createdAt: "desc" },
@@ -40,6 +40,11 @@ export default async function BatchesPage() {
       select: { id: true, name: true },
     }),
     previewBatchCode(companyId),
+    prisma.tank.findMany({
+      where: { companyId },
+      orderBy: { code: "asc" },
+      select: { code: true, capacityL: true, inService: true, cleaningDueAt: true, paaCompletedAt: true },
+    }),
   ]);
 
   return (
@@ -49,7 +54,7 @@ export default async function BatchesPage() {
         description="Production runs. Every action writes a batch event."
         action={<Link href="/settings/brewery" className="text-sm underline">Tanks &amp; QR labels</Link>}
       />
-      <BatchesClient batches={batches} recipes={recipes} products={products} nextBatchCode={nextBatchCode} />
+      <BatchesClient batches={batches} recipes={recipes} products={products} nextBatchCode={nextBatchCode} tanks={tanks} />
     </div>
   );
 }

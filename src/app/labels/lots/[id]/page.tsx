@@ -3,13 +3,15 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { QrLabel } from "@/components/qr-label";
 import { prisma } from "@/lib/db";
-import { packagingLotWhere } from "@/lib/traceability";
+import { printablePackagingLotWhere } from "@/lib/traceability";
+import { headers } from "next/headers";
+import { PrintableStockLabels } from "@/components/printable-stock-labels";
 
 export default async function LotLabel({ params }: { params: Promise<{ id: string }> }) {
   const { companyId } = await requireWebUser();
   const { id } = await params;
   const lot = await prisma.stockMovement.findFirst({
-    where: { companyId, id, ...packagingLotWhere },
+    where: { ...printablePackagingLotWhere, companyId, id },
     include: {
       batch: true,
       inventoryItem: { include: { product: true } },
@@ -18,17 +20,30 @@ export default async function LotLabel({ params }: { params: Promise<{ id: strin
   });
   if (!lot?.batch || !lot.inventoryItem.product) notFound();
   const product = lot.inventoryItem.product;
+  const dispatchable = product.packageType === "CASK" || product.packageType === "KEG";
+  let payload = `HOPPER:LOT:${lot.id}`;
+  if (!dispatchable) {
+    const requestHeaders = await headers();
+    const host = requestHeaders.get("host");
+    const forwardedProtocol = requestHeaders.get("x-forwarded-proto");
+    const protocol = forwardedProtocol === "http" || (!forwardedProtocol && process.env.NODE_ENV === "development") ? "http" : "https";
+    if (!host) notFound();
+    payload = new URL(`/batches/${lot.batch.id}`, `${protocol}://${host}`).href;
+  }
+
   return (
     <div className="space-y-4">
       <div className="space-y-3 print:hidden">
-        <Link className="text-sm underline" href={`/batches/${lot.batch.id}`}>Back to batch</Link>
+        <Link className="text-sm underline" href={`/batches/${lot.batch.id}/packaging`}>Back to packaging</Link>
         <h1 className="text-2xl font-semibold">Packaging lot label</h1>
         <p className="text-sm text-muted-foreground">
-          {lot.quantity} {product.packageType.toLowerCase()} units. Print a copy of this label for each unit in the lot.
+          {lot.quantity} units packaged. {dispatchable ? "Scan with Hopper to look up the lot." : "The QR code opens the batch in Hopper."}
         </p>
       </div>
-      <QrLabel title={`${lot.batch.code} · ${product.name} · ${product.packageType}`} payload={`HOPPER:LOT:${lot.id}`} />
-      <div className="space-y-2 print:hidden">
+      <PrintableStockLabels quantity={lot.quantity}>
+        <QrLabel title={product.name} detail={`${product.unitSize} · Batch ${lot.batch.code}`} payload={payload} eager />
+      </PrintableStockLabels>
+      {dispatchable && <div className="space-y-2 print:hidden">
         <h2 className="font-semibold">Dispatch history</h2>
         {lot.dispatchLots.length === 0 && <p className="text-sm text-muted-foreground">No dispatches recorded.</p>}
         {lot.dispatchLots.map((record) => (
@@ -37,7 +52,7 @@ export default async function LotLabel({ params }: { params: Promise<{ id: strin
             {" · "}{record.quantity} units{" · "}{record.order.status.toLowerCase()}
           </p>
         ))}
-      </div>
+      </div>}
     </div>
   );
 }

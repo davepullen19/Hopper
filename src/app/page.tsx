@@ -117,6 +117,7 @@ export default async function DashboardPage() {
   const upcoming = work.filter((item) => item.date > today && item.date <= upcomingEnd);
   const undatedShortages = orders.filter((order) => order.shortUnits > 0 && !order.requestedDeliveryDate);
   const unavailableTanks = tanks.filter((tank) => !tank.inService || (tank.cleaningDueAt && !tank.paaCompletedAt));
+  const lowStockPreview = lowStock.slice(0, 5);
   const tankOccupants = new Map<string, typeof activeBatches>();
   for (const batch of activeBatches) {
     if (batch.status === "PLANNED" || !batch.vessel?.trim()) continue;
@@ -133,7 +134,7 @@ export default async function DashboardPage() {
         description="Scheduled production, deliveries, and stock."
       />
 
-      {(undatedShortages.length > 0 || unavailableTanks.length > 0) && (
+      {(undatedShortages.length > 0 || unavailableTanks.length > 0 || lowStock.length > 0) && (
         <Card className="mb-4">
           <CardHeader><CardTitle>Needs attention</CardTitle></CardHeader>
           <CardContent>
@@ -151,7 +152,21 @@ export default async function DashboardPage() {
                   <span className="text-muted-foreground"> · {[!tank.inService && "Out of service", tank.cleaningDueAt && !tank.paaCompletedAt && "Needs cleaning"].filter(Boolean).join(" · ")}</span>
                 </li>
               ))}
+              {lowStockPreview.map((item) => (
+                <li key={item.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <Link className="font-medium underline underline-offset-4" href={`/inventory?item=${item.id}`}>{item.name}</Link>
+                  <Badge variant="warning">Low inventory</Badge>
+                  <span className="text-muted-foreground">
+                    {formatNumber(item.currentQuantity)} {item.unitOfMeasure} available · Reorder at {formatNumber(item.reorderThreshold)} {item.unitOfMeasure}
+                  </span>
+                </li>
+              ))}
             </ul>
+            {lowStock.length > lowStockPreview.length && (
+              <Link className="mt-3 inline-block text-sm font-medium underline underline-offset-4" href="#low-inventory">
+                View all {lowStock.length} low inventory items
+              </Link>
+            )}
           </CardContent>
         </Card>
       )}
@@ -229,7 +244,7 @@ export default async function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card id="low-inventory">
           <CardHeader>
             <CardTitle>Low inventory</CardTitle>
           </CardHeader>

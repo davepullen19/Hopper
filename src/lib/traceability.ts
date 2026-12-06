@@ -81,7 +81,7 @@ function markBatchStarted(tx: Prisma.TransactionClient, companyId: string, vesse
   });
 }
 
-export function startBatchInTank(companyId: string, vessel: string, input: string | Pick<NewBatchInput, "code" | "name" | "plannedVolume">) {
+export function startBatchInTank(companyId: string, vessel: string, input: string | Pick<NewBatchInput, "code" | "name" | "plannedVolume">, planOnly = false) {
   return prisma.$transaction(async (tx) => {
     const tank = await tx.tank.findUnique({ where: { companyId_code: { companyId, code: vessel } } });
     if (!tank) {
@@ -99,7 +99,8 @@ export function startBatchInTank(companyId: string, vessel: string, input: strin
     }
 
     if (typeof input !== "string") {
-      const batch = await createPlannedBatch(companyId, input, tx);
+      const batch = await createPlannedBatch(companyId, { ...input, vessel }, tx);
+      if (planOnly) return tx.batch.findUniqueOrThrow({ where: { companyId, id: batch.id }, select: batchSummary });
       return markBatchStarted(tx, companyId, vessel, { id: batch.id, brewDate: null });
     }
 
@@ -111,6 +112,12 @@ export function startBatchInTank(companyId: string, vessel: string, input: strin
     return markBatchStarted(tx, companyId, vessel, batch);
   }, { isolationLevel: "Serializable" });
 }
+
+export const printablePackagingLotWhere = {
+  type: "PRODUCE",
+  batchId: { not: null },
+  inventoryItem: { product: { packageType: { in: ["KEG", "CASK", "BOTTLE", "CAN"] } } },
+} satisfies Prisma.StockMovementWhereInput;
 
 export const packagingLotWhere = {
   type: "PRODUCE",

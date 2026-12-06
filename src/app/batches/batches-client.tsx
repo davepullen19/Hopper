@@ -4,12 +4,12 @@ import { useState } from "react";
 import { type ColumnDef } from "@tanstack/react-table";
 import { Plus, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
-import type { Batch } from "@prisma/client";
+import type { Batch, Tank } from "@prisma/client";
 
 import { DataTable } from "@/components/data-table";
 import { ConfirmButton } from "@/components/confirm-button";
 import { Button } from "@/components/ui/button";
-import { BatchStatusBadge } from "@/components/status-badge";
+import { BatchStatusBadge, batchStatusLabel } from "@/components/status-badge";
 import {
   Select,
   SelectContent,
@@ -24,7 +24,7 @@ import {
   type ProductOption,
 } from "./batch-dialog";
 import { deleteBatch } from "@/app/actions/batches";
-import { formatDate, formatNumber, humanize } from "@/lib/utils";
+import { formatDate, formatNumber } from "@/lib/utils";
 
 type BatchRow = BatchDefaults & Pick<Batch, "status" | "actualVolume"> & {
   product: { name: string } | null;
@@ -45,15 +45,29 @@ export function BatchesClient({
   recipes,
   products,
   nextBatchCode,
+  tanks,
 }: {
   batches: BatchRow[];
   recipes: RecipeOption[];
   products: ProductOption[];
   nextBatchCode: string | null;
+  tanks: Pick<Tank, "code" | "capacityL" | "inService" | "cleaningDueAt" | "paaCompletedAt">[];
 }) {
   const [createOpen, setCreateOpen] = useState(false);
   const [editing, setEditing] = useState<BatchRow | null>(null);
   const [statusFilter, setStatusFilter] = useState("ALL");
+
+  const tankOptions = tanks.map((tank) => {
+    const assigned = batches.filter((batch) => batch.vessel?.trim().toUpperCase() === tank.code);
+    const current = assigned.filter((batch) => ["BREWED", "FERMENTING", "CONDITIONING", "PACKAGED"].includes(batch.status));
+    const planned = assigned.filter((batch) => batch.status === "PLANNED").length;
+    const occupancy = current.length ? current.map(({ code, name }) => `${code} ${name}`).join(", ") : "Empty";
+    const details = [`${formatNumber(tank.capacityL)} L`, occupancy];
+    if (planned > 0) details.push(`${planned} planned`);
+    if (!tank.inService) details.push("Out of service");
+    else if (tank.cleaningDueAt && !tank.paaCompletedAt) details.push("Cleaning due");
+    return { code: tank.code, label: [tank.code, ...details].join(" · "), inService: tank.inService };
+  });
 
   const data =
     statusFilter === "ALL"
@@ -149,7 +163,7 @@ export function BatchesClient({
                 <SelectItem value="ALL">All statuses</SelectItem>
                 {STATUSES.map((s) => (
                   <SelectItem key={s} value={s}>
-                    {humanize(s)}
+                    {batchStatusLabel(s)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -162,7 +176,7 @@ export function BatchesClient({
       />
       <BatchDialog
         recipes={recipes}
-        products={products}
+        tanks={tankOptions}
         nextBatchCode={nextBatchCode}
         open={createOpen}
         onOpenChange={setCreateOpen}

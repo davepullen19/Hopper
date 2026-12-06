@@ -29,8 +29,12 @@ const movementVariant: Record<string, BadgeProps["variant"]> = {
   ADJUSTMENT: "muted",
 };
 
+export function batchStatusLabel(status: string) {
+  return status === "BREWED" ? "Brewing" : humanize(status);
+}
+
 export function BatchStatusBadge({ status }: { status: string }) {
-  return <Badge variant={batchVariant[status] ?? "secondary"}>{humanize(status)}</Badge>;
+  return <Badge variant={batchVariant[status] ?? "secondary"}>{batchStatusLabel(status)}</Badge>;
 }
 
 export function OrderStatusBadge({ status }: { status: string }) {
