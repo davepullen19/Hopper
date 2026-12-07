@@ -18,11 +18,12 @@ export function createPlannedBatch(companyId: string, input: NewBatchInput, db?:
   return insertPlannedBatch(companyId, input, db);
 }
 
-async function insertPlannedBatch(companyId: string, { code, recipeId, productId, brewDate, plannedPackageDate, ...details }: NewBatchInput, db: Prisma.TransactionClient) {
+async function insertPlannedBatch(companyId: string, { code, name, recipeId, productId, brewDate, plannedPackageDate, ...details }: NewBatchInput, db: Prisma.TransactionClient) {
   await validateBatchReferences(db, companyId, recipeId, productId);
   return db.batch.create({
     data: {
       ...details,
+      name: name ?? "",
       vessel: details.vessel?.trim().toUpperCase() || null,
       companyId,
       code: code || await allocateCode(db, companyId, "batch"),
@@ -33,6 +34,14 @@ async function insertPlannedBatch(companyId: string, { code, recipeId, productId
       status: "PLANNED",
       events: { create: { companyId, type: "CREATED", notes: "Batch created" } },
     },
+    select: { id: true },
+  });
+}
+
+export function updateBatchNickname(companyId: string, batchId: string, nickname: string) {
+  return prisma.batch.update({
+    where: { companyId, id: batchId },
+    data: { name: nickname },
     select: { id: true },
   });
 }

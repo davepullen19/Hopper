@@ -4,17 +4,19 @@ import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { BatchIngredientsBlocked, getBatchIngredientState, recordBatchIngredients } from "@/lib/batch-ingredients";
 import { prisma } from "@/lib/db";
-import { ADVANCEABLE_BATCH_STAGES, BatchStageBlocked, BatchStageConflict, advanceBatchStage } from "@/lib/batches";
+import { ADVANCEABLE_BATCH_STAGES, BatchStageBlocked, BatchStageConflict, advanceBatchStage, updateBatchNickname } from "@/lib/batches";
+import { batchNicknameSchema } from "@/lib/validations";
 import { mobileError, mobileJson, mobileRoute } from "@/lib/mobile-api";
 
 const batchIdSchema = z.string().trim().min(1);
 const actionSchema = z.union([
+  z.object({ batchId: batchIdSchema, nickname: batchNicknameSchema }),
   z.object({ batchId: batchIdSchema, from: z.enum(ADVANCEABLE_BATCH_STAGES) }),
   z.object({ batchId: batchIdSchema, action: z.literal("recordIngredients") }),
 ]);
 
 const batchDetails = {
-  id: true, code: true, name: true, status: true, vessel: true,
+  id: true, code: true, name: true, recipe: { select: { name: true } }, status: true, vessel: true,
   plannedVolume: true, actualVolume: true, recipeId: true, emptiedAt: true, brewDate: true, events: tankTimingEvents,
 } satisfies Prisma.BatchSelect;
 
@@ -37,7 +39,9 @@ export const POST = mobileRoute(async (request, user) => {
   const { batchId } = input.data;
 
   try {
-    if ("from" in input.data) await advanceBatchStage(user.companyId, batchId, input.data.from);
+    if ("nickname" in input.data) {
+      await updateBatchNickname(user.companyId, batchId, input.data.nickname);
+    } else if ("from" in input.data) await advanceBatchStage(user.companyId, batchId, input.data.from);
     else await recordBatchIngredients(user.companyId, batchId);
   } catch (error) {
     if (error instanceof BatchStageConflict ||
@@ -54,6 +58,8 @@ export const POST = mobileRoute(async (request, user) => {
   }
 
   revalidatePath("/batches");
+  revalidatePath("/batches/planned");
+  if ("nickname" in input.data) revalidatePath("/batches/history");
   revalidatePath(`/batches/${batchId}`, "layout");
   revalidatePath("/settings/brewery");
   revalidatePath("/");

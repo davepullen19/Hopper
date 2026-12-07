@@ -6,6 +6,7 @@ import { BatchStatusBadge } from "@/components/status-badge";
 import { PageHeader } from "@/components/page-header";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { requireWebUser, isAdminRole } from "@/lib/auth";
+import { batchLabel } from "@/lib/batch-label";
 import { ACTIVE_BATCH_STATUSES } from "@/lib/batches";
 import { prisma } from "@/lib/db";
 import { getPackagingProgress, remainingBeer } from "@/lib/production";
@@ -19,7 +20,7 @@ export default async function BrewerySetupPage() {
     prisma.batch.findMany({
       where: { companyId, status: { in: ACTIVE_BATCH_STATUSES }, vessel: { not: null } },
       orderBy: { code: "asc" },
-      select: { id: true, code: true, name: true, vessel: true, status: true, actualVolume: true },
+      select: { id: true, code: true, name: true, recipe: { select: { name: true } }, vessel: true, status: true, actualVolume: true },
     }),
   ]);
   const canEdit = isAdminRole(role);
@@ -94,7 +95,7 @@ export default async function BrewerySetupPage() {
                                 <div key={batch.id}>
                                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                                     <Link href={`/batches/${batch.id}`} className="underline">
-                                      {batch.code} · {batch.name}
+                                      {batchLabel(batch)}
                                     </Link>
                                     <BatchStatusBadge status={batch.status} />
                                   </div>

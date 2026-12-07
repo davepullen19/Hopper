@@ -58,6 +58,7 @@ export async function completeTankCleaning(code: string, cycle: string, step: "c
     if (!result.count) return { ok: false, error: "This cleaning step is no longer available. Refresh the page." };
     revalidatePath("/");
     revalidatePath("/batches");
+  revalidatePath("/batches/planned");
     revalidatePath("/batches/[id]", "layout");
     revalidatePath("/settings/brewery");
     return { ok: true };

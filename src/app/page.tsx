@@ -10,6 +10,7 @@ import {
 
 import { prisma } from "@/lib/db";
 import { orderStock } from "@/lib/order-stock";
+import { batchSubtitle } from "@/lib/batch-label";
 import { ACTIVE_BATCH_STATUSES } from "@/lib/batches";
 import { PageHeader } from "@/components/page-header";
 import { StatCard } from "@/components/stat-card";
@@ -46,6 +47,7 @@ export default async function DashboardPage() {
     prisma.batch.findMany({
       where: { companyId, status: { in: ACTIVE_BATCH_STATUSES } },
       orderBy: { createdAt: "desc" },
+      include: { recipe: { select: { name: true } } },
     }),
     prisma.$queryRaw<
       { id: string; name: string; currentQuantity: number; reorderThreshold: number; unitOfMeasure: string }[]
@@ -90,7 +92,7 @@ export default async function DashboardPage() {
     const tank = tanksByCode.get(batch.vessel?.trim().toUpperCase() ?? "");
     const tankIssue = tank?.inService === false ? "Tank out of service" :
       tank?.cleaningDueAt && !tank.paaCompletedAt ? "Tank needs cleaning" : undefined;
-    const name = [batch.code, batch.name, batch.vessel].filter(Boolean).join(" · ");
+    const name = [batch.code, batchSubtitle(batch), batch.vessel].filter(Boolean).join(" · ");
     const href = `/batches/${batch.id}`;
     if (batch.status === "PLANNED" && batch.brewDate) {
       work.push({ kind: "Brew", date: dateKey(batch.brewDate), name, href, action: "Open batch", issue: tankIssue });
@@ -218,7 +220,7 @@ export default async function DashboardPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Code</TableHead>
-                    <TableHead>Name</TableHead>
+                    <TableHead>Recipe / nickname</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead>Tank</TableHead>
                   </TableRow>
@@ -231,7 +233,7 @@ export default async function DashboardPage() {
                           {b.code}
                         </Link>
                       </TableCell>
-                      <TableCell>{b.name}</TableCell>
+                      <TableCell>{batchSubtitle(b) ?? "—"}</TableCell>
                       <TableCell>
                         <BatchStatusBadge status={b.status} />
                       </TableCell>

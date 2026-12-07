@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { BatchStatusBadge } from "@/components/status-badge";
+import { batchSubtitle } from "@/lib/batch-label";
 import { BatchNavigation } from "./batch-navigation";
 import { getBatch } from "./get-batch";
 
@@ -10,6 +11,8 @@ export default async function BatchLayout({ children, params }: {
   params: Promise<{ id: string }>;
 }) {
   const { batch } = await getBatch((await params).id);
+
+  const subtitle = batchSubtitle(batch);
 
   return (
     <div className="space-y-5">
@@ -21,7 +24,7 @@ export default async function BatchLayout({ children, params }: {
           <h1 className="text-2xl font-semibold tracking-tight">{batch.code}</h1>
           <BatchStatusBadge status={batch.status} />
         </div>
-        <p className="text-sm text-muted-foreground">{batch.name}</p>
+        {subtitle && <p className="text-sm text-muted-foreground">{subtitle}</p>}
       </div>
       <BatchNavigation batchId={batch.id} />
       {children}

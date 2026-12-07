@@ -114,9 +114,10 @@ export const stockMovementSchema = z.object({
 export type StockMovementInput = z.infer<typeof stockMovementSchema>;
 
 // ---------- Batch ----------
+export const batchNicknameSchema = z.string().trim();
 export const batchSchema = z.object({
   code: z.string().trim().min(1, "Batch code is required"),
-  name: z.string().trim().min(1, "Name is required"),
+  name: batchNicknameSchema.optional(),
   recipeId: optionalString,
   productId: optionalString,
   plannedVolume: z.coerce.number().positive("Planned volume must be > 0"),

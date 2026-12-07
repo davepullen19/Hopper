@@ -17,6 +17,7 @@ export function BatchNavigation({ batchId }: { batchId: string }) {
   return (
     <PillNavigation
       label="Batch sections"
+      prefetch
       activeHref={segment ? `${base}/${segment}` : base}
       items={sections.map(({ segment, label }) => ({ href: segment ? `${base}/${segment}` : base, label }))}
     />

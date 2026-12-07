@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import {
   MoveRight,
   StickyNote,
+  Pencil,
 } from "lucide-react";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -33,6 +34,7 @@ import type { ActionResult } from "@/lib/action-result";
 import {
   changeBatchStatus,
   addBatchNote,
+  renameBatch,
 } from "@/app/actions/batches";
 
 const STATUSES = [
@@ -48,9 +50,13 @@ const STATUSES = [
 export function BatchActions({
   batchId,
   status,
+  nickname,
+  recipeName,
 }: {
   batchId: string;
   status: string;
+  nickname: string;
+  recipeName?: string;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -58,6 +64,8 @@ export function BatchActions({
   // dialog open state
   const [statusOpen, setStatusOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
+  const [nicknameOpen, setNicknameOpen] = useState(false);
+  const [nicknameDraft, setNicknameDraft] = useState(nickname);
 
   // form fields
   const [newStatus, setNewStatus] = useState(status === "PACKAGED" ? "READY_TO_PACKAGE" : status);
@@ -100,7 +108,35 @@ export function BatchActions({
         >
           <StickyNote className="h-4 w-4" /> Add note
         </Button>
+        <Button
+          variant="ghost"
+          disabled={pending}
+          onClick={() => {
+            setNicknameDraft(nickname);
+            setNicknameOpen(true);
+          }}
+        >
+          <Pencil className="size-4" /> Edit nickname
+        </Button>
       </CardContent>
+
+      <Dialog open={nicknameOpen} onOpenChange={setNicknameOpen}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Edit nickname</DialogTitle></DialogHeader>
+          <form className="space-y-4" onSubmit={(event) => {
+            event.preventDefault();
+            run(() => renameBatch(batchId, nicknameDraft), "Batch nickname updated", () => setNicknameOpen(false));
+          }}>
+            <Field label="Nickname (optional)">
+              <Input value={nicknameDraft} onChange={(event) => setNicknameDraft(event.target.value)} placeholder={recipeName ?? "Batch code only"} readOnly={pending} />
+            </Field>
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={pending} onClick={() => setNicknameOpen(false)}>Cancel</Button>
+              <Button type="submit" disabled={pending}>Save</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* Change status */}
       <Dialog open={statusOpen} onOpenChange={setStatusOpen}>

@@ -20,7 +20,7 @@ export const GET = mobileRoute(async (request, user) => {
       prisma.batch.findMany({
         where: { companyId: user.companyId, vessel: { not: null }, status: { in: ACTIVE_BATCH_STATUSES } },
         orderBy: { code: "asc" },
-        select: { id: true, code: true, name: true, status: true, vessel: true, plannedVolume: true, actualVolume: true },
+        select: { id: true, code: true, name: true, recipe: { select: { name: true } }, status: true, vessel: true, plannedVolume: true, actualVolume: true },
       }),
     ]);
     const assignments = new Map<string, typeof batches>();

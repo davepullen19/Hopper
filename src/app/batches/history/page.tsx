@@ -31,7 +31,7 @@ export default async function BatchHistoryPage({ searchParams }: {
         action={<Link href="/settings/brewery" className="text-sm underline">Tanks &amp; QR labels</Link>} />
       <BatchesNavigation active="history" />
       <form className="mb-4 flex flex-wrap gap-2" action="/batches/history">
-        <Input type="search" name="q" aria-label="Search batch history" placeholder="Search by code or name" maxLength={100} defaultValue={search} className="w-64 max-w-full" />
+        <Input type="search" name="q" aria-label="Search batch history" placeholder="Search by code, recipe or nickname" maxLength={100} defaultValue={search} className="w-64 max-w-full" />
         <Button variant="outline">Search</Button>
       </form>
       <ClosedBatchesTable batches={rows.slice(0, pageSize)} empty={search ? "No batches match your search." : "No closed batches on this page."} />

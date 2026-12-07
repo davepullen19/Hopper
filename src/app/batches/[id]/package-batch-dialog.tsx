@@ -12,13 +12,16 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-export function PackageBatchDialog({ batchId, defaultProductId, products, packagingItems, remainingL, plan }: {
+export function PackageBatchDialog({ batchId, defaultProductId, products, packagingItems, remainingL, plan: fixedPlan, plans, fixedProduct = false, secondary = false }: {
   batchId: string;
   defaultProductId: string | null;
   products: { id: string; name: string; unitSize: string; taxableVolumeL: number | null }[];
   packagingItems: { id: string; name: string }[];
   remainingL: number | null;
   plan?: { target: number; filled: number };
+  plans?: Record<string, { target: number; filled: number }>;
+  fixedProduct?: boolean;
+  secondary?: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -29,6 +32,7 @@ export function PackageBatchDialog({ batchId, defaultProductId, products, packag
   const [pkgPerUnit, setPkgPerUnit] = useState("1");
   const [finishPlan, setFinishPlan] = useState(false);
 
+  const plan = fixedPlan ?? plans?.[pkgProduct];
   const product = products.find(({ id }) => id === pkgProduct);
   const units = Number(pkgUnits);
   const validUnits = Number.isSafeInteger(units) && units > 0;
@@ -63,25 +67,31 @@ export function PackageBatchDialog({ batchId, defaultProductId, products, packag
 
   return (
     <>
-      <Button size={plan ? "sm" : "default"} variant="default" disabled={pending} onClick={() => {
+      <Button size={fixedProduct ? "sm" : "default"} variant={secondary ? "outline" : "default"} disabled={pending} onClick={() => {
         setPkgProduct(defaultProductId ?? "");
-        setPkgUnits(plan && leftInPlan > 0 ? String(leftInPlan) : "");
+        const initialPlan = fixedPlan ?? plans?.[defaultProductId ?? ""];
+        setPkgUnits(initialPlan && initialPlan.target > initialPlan.filled ? String(initialPlan.target - initialPlan.filled) : "");
         setFinishPlan(false);
         setPkgItem("");
         setPkgPerUnit("1");
         setPackageOpen(true);
       }}>
-        <PackageCheck className="h-4 w-4" /> {plan ? "Record filled units" : "Record packaging"}
+        <PackageCheck className="h-4 w-4" /> {fixedProduct ? "Record filled units" : secondary ? "Choose product to record" : "Record filled units"}
       </Button>
       <Dialog open={packageOpen} onOpenChange={(open) => { if (!pending) setPackageOpen(open); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{plan ? `Record filled units · ${product?.name ?? "Product"}` : "Record packaging"}</DialogTitle>
+            <DialogTitle>{fixedProduct ? `Record filled units · ${product?.name ?? "Product"}` : "Record filled units"}</DialogTitle>
             <DialogDescription>Enter the units you filled in this run. Saving adds finished stock and updates the litres left to package.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            {!plan && <Field label="What did you fill?" required>
-              <Select value={pkgProduct} onValueChange={setPkgProduct}>
+            {!fixedProduct && <Field label="What did you fill?" required>
+              <Select value={pkgProduct} onValueChange={(id) => {
+                setPkgProduct(id);
+                const selectedPlan = plans?.[id];
+                setPkgUnits(selectedPlan && selectedPlan.target > selectedPlan.filled ? String(selectedPlan.target - selectedPlan.filled) : "");
+                setFinishPlan(false);
+              }}>
                 <SelectTrigger>
                   <SelectValue placeholder="Select product" />
                 </SelectTrigger>

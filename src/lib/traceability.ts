@@ -27,7 +27,7 @@ export function traceabilityError(error: unknown) {
 const batchSummary = {
   id: true,
   code: true,
-  name: true,
+  name: true, recipe: { select: { name: true } },
   status: true,
   vessel: true,
   plannedVolume: true,

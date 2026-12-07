@@ -44,7 +44,7 @@ async function getMobileUser(request: Request) {
 
   return prisma.user.findUnique({
     where: { id: session.payload.sub },
-    select: { role: true, companyId: true, company: { select: { legacyTankLabels: true } } },
+    select: { id: true, role: true, companyId: true, company: { select: { legacyTankLabels: true } } },
   });
 }
 

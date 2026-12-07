@@ -1,3 +1,4 @@
+import { batchLabel } from "@/lib/batch-label";
 import Link from "next/link";
 import type { ClosedBatch } from "@/lib/batch-history";
 import { BatchStatusBadge } from "@/components/status-badge";
@@ -21,7 +22,7 @@ export function ClosedBatchesTable({ batches, empty }: { batches: ClosedBatch[];
             {batches.map((batch) => (
               <TableRow key={batch.id}>
                 <TableCell>
-                  <Link href={`/batches/${batch.id}`} className="font-medium hover:underline">{batch.code} · {batch.name}</Link>
+                  <Link href={`/batches/${batch.id}`} className="font-medium hover:underline">{batchLabel(batch)}</Link>
                 </TableCell>
                 <TableCell><BatchStatusBadge status={batch.status} /></TableCell>
                 <TableCell className="whitespace-nowrap">{formatDate(batch.brewDate, "UTC")}</TableCell>

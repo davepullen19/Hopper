@@ -23,18 +23,19 @@ import {
   type RecipeOption,
   type ProductOption,
 } from "./batch-dialog";
+import { batchLabel, batchSubtitle } from "@/lib/batch-label";
 import { deleteBatch } from "@/app/actions/batches";
 import { formatDate, formatNumber } from "@/lib/utils";
 
 type BatchRow = BatchDefaults & Pick<Batch, "status" | "actualVolume"> & {
   product: { name: string } | null;
+  recipe: { name: string } | null;
   displayBrewDate: Date | null;
   activeTank: boolean;
   tankAge: string | null;
 };
 
 const STATUSES = [
-  "PLANNED",
   "BREWED",
   "FERMENTING",
   "CONDITIONING",
@@ -42,12 +43,14 @@ const STATUSES = [
 ] as const;
 
 export function BatchesClient({
+  view,
   batches,
   recipes,
   products,
   nextBatchCode,
   tanks,
 }: {
+  view: "active" | "planned";
   batches: BatchRow[];
   recipes: RecipeOption[];
   products: ProductOption[];
@@ -62,7 +65,7 @@ export function BatchesClient({
     const assigned = batches.filter((batch) => batch.vessel?.trim().toUpperCase() === tank.code);
     const current = assigned.filter((batch) => ["BREWED", "FERMENTING", "CONDITIONING", "READY_TO_PACKAGE", "PACKAGED"].includes(batch.status));
     const planned = assigned.filter((batch) => batch.status === "PLANNED").length;
-    const occupancy = current.length ? current.map(({ code, name }) => `${code} ${name}`).join(", ") : "Empty";
+    const occupancy = current.length ? current.map(batchLabel).join(", ") : "Empty";
     const details = [`${formatNumber(tank.capacityL)} L`, occupancy];
     if (planned > 0) details.push(`${planned} planned`);
     if (!tank.inService) details.push("Out of service");
@@ -70,10 +73,11 @@ export function BatchesClient({
     return { code: tank.code, capacityL: tank.capacityL, label: [tank.code, ...details].join(" · "), inService: tank.inService };
   });
 
+  const visible = batches.filter((batch) => (batch.status === "PLANNED") === (view === "planned"));
   const data =
     statusFilter === "ALL"
-      ? batches
-      : batches.filter((b) => b.status === statusFilter || (statusFilter === "READY_TO_PACKAGE" && b.status === "PACKAGED"));
+      ? visible
+      : visible.filter((b) => b.status === statusFilter || (statusFilter === "READY_TO_PACKAGE" && b.status === "PACKAGED"));
 
   const columns: ColumnDef<BatchRow>[] = [
     {
@@ -88,7 +92,7 @@ export function BatchesClient({
         </Link>
       ),
     },
-    { accessorKey: "name", header: "Name" },
+    { id: "beer", accessorFn: (batch) => batchSubtitle(batch) ?? "", header: "Recipe / nickname", cell: ({ getValue }) => getValue<string>() || "—" },
     {
       id: "product",
       header: "Product",
@@ -173,10 +177,12 @@ export function BatchesClient({
         columns={columns}
         data={data}
         searchPlaceholder="Search batches…"
-        emptyMessage={batches.length === 0 ? "There are no active brews at the moment." : "No batches match your search or filters."}
+        emptyMessage={visible.length > 0 ? "No batches match your search or filters."
+          : view === "planned" ? "There are no planned batches at the moment."
+          : "There are no active brews at the moment."}
         toolbar={
           <div className="flex gap-2">
-            <Select value={statusFilter} onValueChange={setStatusFilter}>
+            {view === "active" && <Select value={statusFilter} onValueChange={setStatusFilter}>
               <SelectTrigger className="w-[160px]">
                 <SelectValue />
               </SelectTrigger>
@@ -188,7 +194,7 @@ export function BatchesClient({
                   </SelectItem>
                 ))}
               </SelectContent>
-            </Select>
+            </Select>}
             <Button onClick={() => setCreateOpen(true)}>
               <Plus className="h-4 w-4" /> New batch
             </Button>

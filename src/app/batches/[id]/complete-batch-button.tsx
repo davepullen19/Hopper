@@ -10,11 +10,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { formatNumber } from "@/lib/utils";
 
-export function CompleteBatchButton({ batchId, vessel, remainingL, alreadyClosed = false }: {
+export function CompleteBatchButton({ batchId, vessel, remainingL, alreadyClosed = false, hasUnfilledPlan = false }: {
   batchId: string;
   vessel: string | null;
   remainingL: number | null;
   alreadyClosed?: boolean;
+  hasUnfilledPlan?: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -90,6 +91,7 @@ export function CompleteBatchButton({ batchId, vessel, remainingL, alreadyClosed
             ) : remainingL !== null && remainingL > 0 && (
               <p className="text-sm font-medium">{formatNumber(remainingL, 3)} L are still recorded as unpackaged.</p>
             )}
+            {hasUnfilledPlan && <p className="rounded-md bg-muted p-3 text-sm">Some planned units are still unfilled. Completing the batch closes packaging for these products.</p>}
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             <DialogFooter>
               <Button type="button" variant="outline" disabled={pending} onClick={() => setOpen(false)}>Cancel</Button>

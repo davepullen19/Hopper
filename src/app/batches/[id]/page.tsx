@@ -56,7 +56,7 @@ export default async function BatchOverviewPage({ params }: { params: Promise<{ 
             </CardContent>
           )}
         </Card>
-        <BatchActions batchId={batch.id} status={batch.status} />
+        <BatchActions batchId={batch.id} status={batch.status} nickname={batch.name} recipeName={batch.recipe?.name} />
       </div>
     </div>
   );

@@ -5,12 +5,17 @@ export async function getPackagingProgress(db: Prisma.TransactionClient, company
     where: { companyId, batchId, type: { in: ["PACKAGED", "NOTE_ADDED"] } },
     select: { type: true, metadata: true },
   });
-  const products = await db.product.findMany({
-    where: { companyId, id: { in: events.flatMap(({ metadata }) =>
-      metadata && typeof metadata === "object" && !Array.isArray(metadata) && typeof metadata.productId === "string" ? [metadata.productId] : []
-    ) } },
+  const legacyProductIds = new Set<string>();
+  for (const { type, metadata } of events) {
+    if (type !== "PACKAGED" || !metadata || typeof metadata !== "object" || Array.isArray(metadata)) continue;
+    if (!("unitVolumeL" in metadata) && typeof metadata.productId === "string" && typeof metadata.units === "number") {
+      legacyProductIds.add(metadata.productId);
+    }
+  }
+  const products = legacyProductIds.size > 0 ? await db.product.findMany({
+    where: { companyId, id: { in: [...legacyProductIds] } },
     select: { id: true, taxableVolumeL: true },
-  });
+  }) : [];
   const volumes = new Map(products.map(({ id, taxableVolumeL }) => [id, taxableVolumeL]));
   const unitsByProduct: Record<string, number> = Object.create(null);
   let packagedL = 0;

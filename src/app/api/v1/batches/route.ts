@@ -32,15 +32,19 @@ export const GET = mobileRoute(async (request, user) => {
   }
 
   const { limit, offset } = parsed.data;
+  const view = params.get("view");
+  const statuses = view === "planned" ? ["PLANNED" as const]
+    : view === "active" ? ACTIVE_BATCH_STATUSES.filter((status) => status !== "PLANNED")
+    : ACTIVE_BATCH_STATUSES;
   const items = await prisma.batch.findMany({
-    where: { companyId: user.companyId, status: { in: ACTIVE_BATCH_STATUSES } },
+    where: { companyId: user.companyId, status: { in: statuses } },
     orderBy: [{ createdAt: "desc" }, { id: "asc" }],
     skip: offset,
     take: limit + 1,
     select: {
       id: true,
       code: true,
-      name: true,
+      name: true, recipe: { select: { name: true } },
       status: true,
       vessel: true,
       plannedVolume: true,

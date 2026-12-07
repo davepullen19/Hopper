@@ -10,6 +10,7 @@ import { type ActionResult, toErrorMessage } from "@/lib/action-result";
 function revalidateRecipes() {
   revalidatePath("/recipes");
   revalidatePath("/batches");
+  revalidatePath("/batches/planned");
 }
 
 async function validateRecipeReferences(

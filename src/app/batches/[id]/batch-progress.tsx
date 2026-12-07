@@ -15,7 +15,6 @@ import type { PackagingVolume } from "@/lib/production";
 import { MarkReadyButton } from "./mark-ready-button";
 import { isReadyToPackage } from "@/lib/batch-status";
 import { BatchYield } from "./batch-yield";
-import { CompleteBatchButton } from "./complete-batch-button";
 import { cn, formatNumber } from "@/lib/utils";
 
 const stages = [
@@ -133,7 +132,6 @@ export function BatchProgress({ batchId, status, vessel, actualVolume, remaining
                   <Button asChild>
                     <Link href={`/batches/${batchId}/packaging`}>Open packaging <ArrowRight /></Link>
                   </Button>
-                  <CompleteBatchButton batchId={batchId} vessel={vessel} remainingL={remainingL} />
                 </div>
               </>
             ) : status === "CONDITIONING" ? (
