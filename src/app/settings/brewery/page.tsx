@@ -1,3 +1,4 @@
+import { tankNeedsCleaning } from "@/lib/tanks";
 import { TankCleaning } from "@/components/tank-cleaning";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
@@ -71,14 +72,17 @@ export default async function BrewerySetupPage() {
                 {tanks.map((tank) => {
                   const occupants = batchesByTank.get(tank.code) ?? [];
                   return (
-                    <TableRow key={tank.code}>
+                    <TableRow key={tank.code} id={`tank-${tank.code}`} className="scroll-mt-20 target:bg-accent">
                       <TableCell className="whitespace-nowrap font-medium">{tank.code}</TableCell>
                       <TableCell>{tank.name}</TableCell>
                       <TableCell className="whitespace-nowrap">{formatNumber(tank.capacityL)} L</TableCell>
                       <TableCell>
-                        <Badge variant={tank.inService ? "success" : "warning"}>
-                          {tank.inService ? "In service" : "Out of service"}
-                        </Badge>
+                        <div className="flex flex-wrap gap-1.5">
+                          <Badge variant={tank.inService ? "success" : "warning"}>
+                            {tank.inService ? "In service" : "Out of service"}
+                          </Badge>
+                          {tankNeedsCleaning(tank) && <Badge variant="warning">Needs cleaning</Badge>}
+                        </div>
                       </TableCell>
                       <TableCell>
                         {occupants.length === 0 ? "Empty" : (

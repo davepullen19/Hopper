@@ -1,38 +1,43 @@
 "use client";
 
-import { useState, useTransition, type FormEvent } from "react";
+import { useRef, useState, useTransition, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { emptyBatchTank, recordVesselChange, savePackagingTarget } from "@/app/actions/batches";
+import { recordVesselChange, savePackagingTarget } from "@/app/actions/batches";
 import type { ActionResult } from "@/lib/action-result";
+import { PackageBatchDialog } from "./package-batch-dialog";
 import { formatNumber } from "@/lib/utils";
 
-type Product = { id: string; name: string; unitSize: string; packageType: string; inventoryItem: { id: string } | null };
+type Product = { id: string; name: string; unitSize: string; taxableVolumeL: number | null; packageType: string; inventoryItem: { id: string } | null };
 type Tank = { code: string; name: string };
 
-export function ProductionControls({ batchId, vessel, remainingL, products, tanks, targets, packaged, labelLots, canPlan, canTransfer, canEmpty }: {
+export function ProductionControls({ batchId, remainingL, packagedL, products, packagingItems, tanks, targets, packaged, labelLots, canPlan, canRecord, canTransfer }: {
   batchId: string;
-  vessel: string | null;
   remainingL: number | null;
+  packagedL: number | null;
   products: Product[];
+  packagingItems: { id: string; name: string }[];
   tanks: Tank[];
   targets: Record<string, number>;
   packaged: Record<string, number>;
   labelLots: { id: string; productId: string; quantity: number; date: string }[];
   canPlan: boolean;
+  canRecord: boolean;
   canTransfer: boolean;
-  canEmpty: boolean;
 }) {
   const [pending, startTransition] = useTransition();
-  const [mode, setMode] = useState<"transfer" | "empty" | null>(null);
+  const [transferring, setTransferring] = useState(false);
   const [targetProduct, setTargetProduct] = useState("");
   const [targetUnits, setTargetUnits] = useState("");
+  const planEditor = useRef<HTMLDetailsElement>(null);
+  const planUnits = useRef<HTMLInputElement>(null);
   const router = useRouter();
-  const formats = products.filter(({ id }) => targets[id] || packaged[id] || labelLots.some((lot) => lot.productId === id));
+  const recordedFormats = products.filter(({ id }) => packaged[id] || labelLots.some((lot) => lot.productId === id));
+  const plannedFormats = products.filter(({ id }) => targets[id] > 0);
 
   function run(event: FormEvent<HTMLFormElement>, save: (data: FormData) => Promise<ActionResult>, onSuccess?: () => void) {
     event.preventDefault();
@@ -53,79 +58,118 @@ export function ProductionControls({ batchId, vessel, remainingL, products, tank
       <Card>
         <CardHeader><CardTitle>Packaging</CardTitle></CardHeader>
         <CardContent className="space-y-4">
-          {canPlan && (
-            <p className="text-sm text-muted-foreground">
-              {remainingL !== null ? `${formatNumber(remainingL)} L beer remaining` : "Beer remaining is unavailable until yield and package volumes are known."}
-            </p>
-          )}
-          {formats.length === 0 && <p className="text-sm text-muted-foreground">No packaging planned or recorded for this batch.</p>}
-          {formats.length > 0 && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <p className="text-xs text-muted-foreground">Packaged</p>
+              <p className="font-semibold tabular-nums">{packagedL === null ? "Pack volume missing" : `${formatNumber(packagedL, 3)} L`}</p>
+            </div>
+            {canPlan && <div>
+              <p className="text-xs text-muted-foreground">Left to package</p>
+              <p className="font-semibold tabular-nums">{remainingL === null ? "Yield or pack volume missing" : `${formatNumber(remainingL, 3)} L`}</p>
+            </div>}
+          </div>
+          {recordedFormats.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No completed runs yet.</p>
+          ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="text-left text-muted-foreground">
-                  <tr><th scope="col">Product</th><th scope="col">Planned</th><th scope="col">Packaged from batch</th><th scope="col">Labels</th></tr>
+                  <tr><th scope="col">Finished product</th><th scope="col">Units filled</th><th scope="col">Run labels</th></tr>
                 </thead>
                 <tbody>
-                  {formats.map(({ id, name, unitSize, packageType, inventoryItem }) => (
+                  {recordedFormats.map(({ id, name, inventoryItem }) => (
                     <tr key={id} className="border-b">
-                      <th scope="row" className="py-2 pr-2 text-left font-medium">{name} · {unitSize}</th>
-                      <td>{targets[id] ?? "—"}</td>
-                      <td>
-                        {packaged[id] ?? 0}
-                        {inventoryItem && ((packaged[id] ?? 0) > 0 || labelLots.some((lot) => lot.productId === id)) && (
-                          <Link className="block whitespace-nowrap text-xs underline" href={`/inventory?item=${inventoryItem.id}`}>View stock</Link>
-                        )}
-                      </td>
+                      <th scope="row" className="py-2 pr-2 text-left font-medium">{name}</th>
+                      <td>{formatNumber(packaged[id] ?? labelLots.filter((lot) => lot.productId === id).reduce((sum, lot) => sum + lot.quantity, 0))}</td>
                       <td className="space-y-1 py-2 pl-2">
-                        {canPlan && (targets[id] ?? 0) > (packaged[id] ?? 0) && packageType !== "DRAFT" && (
-                          <Link className="block underline" href={`/labels/planned/${batchId}/${id}`} prefetch={false}>Print labels</Link>
-                        )}
                         {labelLots.filter((lot) => lot.productId === id).map((lot) => (
                           <Link key={lot.id} className="block underline" href={`/labels/lots/${lot.id}`} prefetch={false}>
                             Reprint labels <span className="block text-xs text-muted-foreground">{lot.quantity} units · {lot.date}</span>
                           </Link>
                         ))}
+                        {inventoryItem && <Link className="block whitespace-nowrap text-xs underline" href={`/inventory?item=${inventoryItem.id}`}>View stock</Link>}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-              </div>
-          )}
-          {canPlan && products.length > 0 && (
-            <form className="space-y-2" onSubmit={(event) => run(event, () => savePackagingTarget(batchId, targetProduct, Number(targetUnits)))}>
-              <label className="block text-sm">
-                Packaging target
-                <select className="mt-1 block w-full rounded-md border bg-background p-2" required value={targetProduct} onChange={(event) => {
-                  const id = event.target.value;
-                  setTargetProduct(id);
-                  setTargetUnits(targets[id]?.toString() ?? "");
-                }}>
-                  <option value="">Choose product</option>
-                  {products.map(({ id, name, unitSize }) => <option key={id} value={id}>{name} · {unitSize}</option>)}
-                </select>
-              </label>
-              <label className="block text-sm">
-                Planned units (0 removes target)
-                <Input className="mt-1" type="number" min="0" step="1" required value={targetUnits} onChange={(event) => setTargetUnits(event.target.value)} />
-              </label>
-              <Button size="sm" variant="outline" disabled={pending}>Save target</Button>
-            </form>
+            </div>
           )}
         </CardContent>
       </Card>
-      {(canTransfer || canEmpty) && (
+      {canPlan && products.length > 0 && (
+        <Card>
+          <CardContent className="p-4">
+            <div className="mb-3">
+              <h3 className="text-sm font-semibold">Packaging plan</h3>
+              <p className="mt-1 text-xs text-muted-foreground">Choose what to fill ahead of time. When a product is filled, record the actual units from its plan.</p>
+            </div>
+            {plannedFormats.length > 0 && (
+              <ul className="mt-3 divide-y rounded-md border px-3">
+                {plannedFormats.map(({ id, name, packageType }) => {
+                  const filled = packaged[id] ?? 0;
+                  const stillPlanned = Math.max(0, targets[id] - filled);
+                  return <li key={id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                    <div>
+                      <p className="font-medium">{name}</p>
+                      <p className="text-xs text-muted-foreground">{formatNumber(targets[id])} planned · {formatNumber(filled)} filled · {stillPlanned === 0 ? "Plan complete" : `${formatNumber(stillPlanned)} to fill`}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button size="sm" variant="ghost" onClick={() => {
+                        setTargetProduct(id);
+                        setTargetUnits(String(targets[id]));
+                        if (planEditor.current) planEditor.current.open = true;
+                        planUnits.current?.focus();
+                      }}>Edit plan</Button>
+                      {stillPlanned > 0 && packageType !== "DRAFT" && (
+                        <Button asChild size="sm" variant="outline">
+                          <Link href={`/labels/planned/${batchId}/${id}`} prefetch={false}>Print planned labels</Link>
+                        </Button>
+                      )}
+                      {canRecord && stillPlanned > 0 && (
+                        <PackageBatchDialog batchId={batchId} defaultProductId={id} products={products}
+                          packagingItems={packagingItems} remainingL={remainingL} plan={{ target: targets[id], filled }} />
+                      )}
+                    </div>
+                  </li>;
+                })}
+              </ul>
+            )}
+            <details className="mt-3 rounded-md border px-3 py-2" ref={planEditor} open={plannedFormats.length === 0 ? true : undefined}>
+              <summary className="cursor-pointer text-sm font-medium">Set planned quantities</summary>
+              <form className="mt-3 space-y-2" onSubmit={(event) => run(event, () => savePackagingTarget(batchId, targetProduct, Number(targetUnits)), () => toast.success("Packaging plan saved"))}>
+                <label className="block text-sm">
+                  Product to plan
+                  <select className="mt-1 block w-full rounded-md border bg-background p-2" required value={targetProduct} onChange={(event) => {
+                    const id = event.target.value;
+                    setTargetProduct(id);
+                    setTargetUnits(targets[id]?.toString() ?? "");
+                  }}>
+                    <option value="">Choose product</option>
+                    {products.map(({ id, name, unitSize }) => <option key={id} value={id}>{name} · {unitSize}</option>)}
+                  </select>
+                </label>
+                <label className="block text-sm">
+                  Units to plan (0 removes the plan)
+                  <Input ref={planUnits} className="mt-1" type="number" min="0" step="1" required value={targetUnits} onChange={(event) => setTargetUnits(event.target.value)} />
+                </label>
+                <Button size="sm" variant="outline" disabled={pending}>Save plan</Button>
+              </form>
+            </details>
+          </CardContent>
+        </Card>
+      )}
+      {canTransfer && (
         <Card>
           <CardHeader><CardTitle>Tank</CardTitle></CardHeader>
           <CardContent className="space-y-4">
             <div className="flex flex-wrap gap-2">
-              {canTransfer && <Button size="sm" variant="outline" onClick={() => setMode(mode === "transfer" ? null : "transfer")}>Transfer to tank</Button>}
-              {canEmpty && <Button size="sm" variant="outline" onClick={() => setMode(mode === "empty" ? null : "empty")}>Empty tank</Button>}
+              <Button size="sm" variant="outline" onClick={() => setTransferring(!transferring)}>Transfer to tank</Button>
             </div>
-            {mode === "transfer" && canTransfer && (
+            {transferring && (
               <form className="space-y-2" onSubmit={(event) => run(event, (data) => recordVesselChange(batchId, {
                 vessel: data.get("vessel"), movedL: Number(data.get("movedL")), lossL: Number(data.get("lossL")),
-              }), () => setMode(null))}>
+              }), () => setTransferring(false))}>
                 <label className="block text-sm">Destination tank
                   <select name="vessel" className="mt-1 block w-full rounded-md border bg-background p-2" required>
                     <option value="">Choose tank</option>
@@ -139,20 +183,6 @@ export function ProductionControls({ batchId, vessel, remainingL, products, tank
                   <Input name="lossL" type="number" min="0" step="any" />
                 </label>
                 <Button size="sm" disabled={pending}>Record transfer</Button>
-              </form>
-            )}
-            {mode === "empty" && canEmpty && (
-              <form className="space-y-2" onSubmit={(event) => run(event, (data) => emptyBatchTank(batchId, {
-                remainingL: Number(data.get("remainingL")), reason: data.get("reason"),
-              }), () => setMode(null))}>
-                <p className="text-sm text-muted-foreground">Close this batch and flag {vessel} for cleaning if it is registered.</p>
-                <label className="block text-sm">Litres remaining at emptying
-                  <Input name="remainingL" type="number" min="0" step="any" defaultValue={remainingL === null ? undefined : Number(remainingL.toFixed(3))} required />
-                </label>
-                <label className="block text-sm">Reason
-                  <Input name="reason" maxLength={1000} required />
-                </label>
-                <Button size="sm" disabled={pending}>Confirm empty tank</Button>
               </form>
             )}
           </CardContent>

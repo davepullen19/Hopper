@@ -1,7 +1,12 @@
+import { TankCleaningHandoff } from "../tank-cleaning-handoff";
+import { isReadyToPackage } from "@/lib/batch-status";
+import { MarkReadyButton } from "../mark-ready-button";
 import { prisma } from "@/lib/db";
 import { formatDateTime } from "@/lib/utils";
 import { getPackagingProgress, remainingBeer } from "@/lib/production";
 import { printablePackagingLotWhere } from "@/lib/traceability";
+import { BatchYield } from "../batch-yield";
+import { CompleteBatchButton } from "../complete-batch-button";
 import { ProductionControls } from "../production-controls";
 import { PackageBatchDialog } from "../package-batch-dialog";
 import { getBatch } from "../get-batch";
@@ -13,7 +18,7 @@ export default async function BatchPackagingPage({ params }: { params: Promise<{
     prisma.product.findMany({
       where: { companyId },
       orderBy: { name: "asc" },
-      select: { id: true, name: true, unitSize: true, packageType: true, inventoryItem: { select: { id: true } } },
+      select: { id: true, name: true, unitSize: true, taxableVolumeL: true, packageType: true, inventoryItem: { select: { id: true } } },
     }),
     prisma.inventoryItem.findMany({
       where: { companyId, type: "PACKAGING" },
@@ -42,30 +47,49 @@ export default async function BatchPackagingPage({ params }: { params: Promise<{
     tank.code !== batch.vessel?.trim().toUpperCase() && (!tank.cleaningDueAt || tank.paaCompletedAt)
   );
 
+  const remainingL = remainingBeer(batch.actualVolume, progress);
+  const canRecord = canPlan && isReadyToPackage(batch.status);
+  const canComplete = canRecord || (!canPlan && !batch.emptiedAt && !!batch.vessel?.trim());
+
   return (
     <div className="space-y-4">
-      {canPlan && <PackageBatchDialog
+      {batch.emptiedAt && <TankCleaningHandoff batchId={batch.id} companyId={companyId} />}
+      {canRecord && <BatchYield batchId={id} vessel={batch.vessel} actualVolume={batch.actualVolume} remainingL={remainingL} progress={{ packagedL: progress.packagedL, lossL: progress.lossL, volumeKnown: progress.volumeKnown }} />}
+      {canPlan && !canRecord && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border px-4 py-3">
+          <p className="text-sm text-muted-foreground">You can plan quantities and print labels now. Record filled stock once the batch is ready.</p>
+          {batch.status === "CONDITIONING" && <MarkReadyButton batchId={id} />}
+        </div>
+      )}
+      {(canRecord || canComplete) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {canRecord && <PackageBatchDialog
+            batchId={batch.id}
+            defaultProductId={batch.productId}
+            products={products}
+            packagingItems={packagingItems}
+            remainingL={remainingL}
+          />}
+          {canComplete && <CompleteBatchButton batchId={id} vessel={batch.vessel} remainingL={remainingL} alreadyClosed={!canPlan} />}
+        </div>
+      )}
+      {!canPlan && <p className="text-sm font-medium">{batch.status === "DUMPED" ? "Batch dumped" : "Batch complete"}</p>}
+      <ProductionControls
         batchId={batch.id}
-        defaultProductId={batch.productId}
-        hasVessel={!!batch.vessel}
+        remainingL={remainingL}
+        packagedL={progress.volumeKnown ? progress.packagedL : null}
         products={products}
         packagingItems={packagingItems}
-      />}
-    <ProductionControls
-      batchId={batch.id}
-      vessel={batch.vessel}
-      remainingL={remainingBeer(batch.actualVolume, progress)}
-      products={products}
-      tanks={destinations}
-      targets={targets}
-      packaged={{ ...progress.unitsByProduct }}
-      labelLots={packagingLots.flatMap((lot) => lot.inventoryItem.product ? [{
-        id: lot.id, productId: lot.inventoryItem.product.id, quantity: lot.quantity, date: formatDateTime(lot.createdAt),
-      }] : [])}
-      canPlan={canPlan}
-      canTransfer={canPlan && batch.status !== "PLANNED" && destinations.length > 0}
-      canEmpty={!batch.emptiedAt && !!batch.vessel?.trim() && batch.status !== "PLANNED"}
-    />
+        tanks={destinations}
+        targets={targets}
+        packaged={{ ...progress.unitsByProduct }}
+        labelLots={packagingLots.flatMap((lot) => lot.inventoryItem.product ? [{
+          id: lot.id, productId: lot.inventoryItem.product.id, quantity: lot.quantity, date: formatDateTime(lot.createdAt),
+        }] : [])}
+        canPlan={canPlan}
+        canRecord={canRecord}
+        canTransfer={canPlan && batch.status !== "PLANNED" && destinations.length > 0}
+      />
     </div>
   );
 }

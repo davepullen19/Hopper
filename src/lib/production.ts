@@ -29,7 +29,14 @@ export async function getPackagingProgress(db: Prisma.TransactionClient, company
   return { unitsByProduct, packagedL, lossL, volumeKnown };
 }
 
-export function remainingBeer(actualVolume: number | null, progress: Awaited<ReturnType<typeof getPackagingProgress>>) {
+export type PackagingVolume = Pick<Awaited<ReturnType<typeof getPackagingProgress>>, "packagedL" | "lossL" | "volumeKnown">;
+
+export function batchVolumeFromRemaining(measuredL: number, progress: PackagingVolume) {
+  if (!progress.volumeKnown) return null;
+  return measuredL + progress.packagedL + progress.lossL;
+}
+
+export function remainingBeer(actualVolume: number | null, progress: PackagingVolume) {
   if (actualVolume === null || !progress.volumeKnown) return null;
   return Math.max(0, actualVolume - progress.packagedL - progress.lossL);
 }

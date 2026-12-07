@@ -36,11 +36,13 @@ export async function recordMovement(
   tx: TxClient,
   companyId: string,
   args: {
+    id?: string;
     inventoryItemId: string;
     type: MovementType;
     /** Magnitude (or signed value for ADJUSTMENT). */
     quantity: number;
     notes?: string | null;
+    receipt?: Prisma.InputJsonObject;
     batchId?: string | null;
     orderId?: string | null;
   }
@@ -55,7 +57,9 @@ export async function recordMovement(
 
   return tx.stockMovement.create({
     data: {
+      id: args.id,
       companyId,
+      receipt: args.receipt,
       inventoryItemId: args.inventoryItemId,
       type: args.type,
       quantity: delta,

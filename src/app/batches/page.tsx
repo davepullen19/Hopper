@@ -1,3 +1,4 @@
+import { getBrewDate, getTankTiming, tankTimingEvents, formatTankAge, hasActiveTank } from "@/lib/batch-timing";
 import { requireWebUser } from "@/lib/auth";
 import Link from "next/link";
 import { previewBatchCode } from "@/lib/brewery-codes";
@@ -21,6 +22,8 @@ export default async function BatchesPage() {
         plannedVolume: true,
         actualVolume: true,
         brewDate: true,
+        emptiedAt: true,
+        events: tankTimingEvents,
         plannedPackageDate: true,
         vessel: true,
         notes: true,
@@ -47,6 +50,14 @@ export default async function BatchesPage() {
     }),
   ]);
 
+  const now = Date.now();
+  const rows = batches.map(({ events, ...batch }) => ({
+    ...batch,
+    displayBrewDate: getBrewDate({ ...batch, events }),
+    activeTank: hasActiveTank(batch),
+    tankAge: formatTankAge(getTankTiming({ ...batch, events }), now),
+  }));
+
   return (
     <div>
       <PageHeader
@@ -54,7 +65,7 @@ export default async function BatchesPage() {
         description="Production runs. Every action writes a batch event."
         action={<Link href="/settings/brewery" className="text-sm underline">Tanks &amp; QR labels</Link>}
       />
-      <BatchesClient batches={batches} recipes={recipes} products={products} nextBatchCode={nextBatchCode} tanks={tanks} />
+      <BatchesClient batches={rows} recipes={recipes} products={products} nextBatchCode={nextBatchCode} tanks={tanks} />
     </div>
   );
 }

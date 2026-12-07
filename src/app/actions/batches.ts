@@ -1,5 +1,7 @@
 "use server";
 
+import { isReadyToPackage } from "@/lib/batch-status";
+
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
@@ -19,7 +21,8 @@ import { recordBatchIngredients } from "@/lib/batch-ingredients";
 import { recordMovement } from "@/lib/inventory";
 import { calcDuty, isDraughtPackage, SPR_DISCOUNT_PCT } from "@/lib/duty";
 
-import { getPackagingProgress, remainingBeer } from "@/lib/production";
+import { hasActiveTank } from "@/lib/batch-timing";
+import { batchVolumeFromRemaining, getPackagingProgress, remainingBeer } from "@/lib/production";
 
 function revalidateBatches(id?: string) {
   revalidatePath("/batches");
@@ -74,10 +77,21 @@ export async function updateBatch(
           vessel,
           recipeId: recipeId || null,
           productId: productId || null,
-          brewDate: brewDate ? new Date(brewDate) : null,
+          brewDate: brewDate === undefined ? undefined
+            : brewDate ? new Date(brewDate)
+            : batch.status === "PLANNED" ? null : batch.brewDate,
           plannedPackageDate: plannedPackageDate === undefined ? undefined : plannedPackageDate ? new Date(plannedPackageDate) : null,
         },
       });
+      if (vessel !== existingVessel && hasActiveTank({ ...batch, vessel })) {
+        await tx.batchEvent.create({
+          data: {
+            companyId, batchId: id, type: "NOTE_ADDED",
+            notes: `Assigned to ${vessel}`,
+            metadata: { action: "tank_assignment", to: vessel },
+          },
+        });
+      }
     }, { isolationLevel: "Serializable" });
     revalidateBatches(id);
     return { ok: true };
@@ -159,23 +173,45 @@ export async function recordYield(input: unknown): Promise<ActionResult> {
   const parsed = batchYieldSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
-  const { batchId, actualVolume } = parsed.data;
+  const data = parsed.data;
+  const { batchId } = data;
   try {
     await prisma.$transaction(async (tx) => {
-      await tx.batch.update({
-        where: { companyId, id: batchId },
-        data: { actualVolume },
-      });
+      let actualVolume: number;
+      let measuredRemainingL: number | undefined;
+      if ("measuredRemainingL" in data) {
+        const batch = await tx.batch.findUniqueOrThrow({ where: { companyId, id: batchId } });
+        if (batch.emptiedAt || !["BREWED", "FERMENTING", "CONDITIONING", "READY_TO_PACKAGE", "PACKAGED"].includes(batch.status)) {
+          throw new Error("Only an active batch can have its measured volume recorded.");
+        }
+        const progress = await getPackagingProgress(tx, companyId, batchId);
+        if (batch.vessel !== data.basis.vessel ||
+            Math.abs(progress.packagedL - data.basis.packagedL) > 0.000001 ||
+            Math.abs(progress.lossL - data.basis.lossL) > 0.000001) {
+          throw new Error("The tank or recorded volumes changed. Close this form and refresh the batch before saving.");
+        }
+        measuredRemainingL = data.measuredRemainingL;
+        const total = batchVolumeFromRemaining(measuredRemainingL, progress);
+        if (total === null) throw new Error("A previous packaging run is missing its pack volume. Hopper cannot reconcile the reading.");
+        if (!Number.isFinite(total)) throw new Error("Enter a valid measured volume.");
+        actualVolume = total;
+      } else {
+        actualVolume = data.actualVolume;
+      }
+
+      await tx.batch.update({ where: { companyId, id: batchId }, data: { actualVolume } });
       await tx.batchEvent.create({
         data: {
           companyId,
           batchId,
           type: "NOTE_ADDED",
-          notes: `Recorded actual yield: ${actualVolume} L`,
-          metadata: { actualVolume } as Prisma.InputJsonValue,
+          notes: measuredRemainingL === undefined
+            ? `Recorded actual yield: ${actualVolume} L`
+            : `Measured ${measuredRemainingL} L available to package`,
+          metadata: { actualVolume, ...(measuredRemainingL === undefined ? {} : { measuredRemainingL }) },
         },
       });
-    });
+    }, { isolationLevel: "Serializable" });
     revalidateBatches(batchId);
     return { ok: true };
   } catch (e) {
@@ -193,7 +229,7 @@ export async function packageBatch(input: unknown): Promise<ActionResult> {
   const parsed = batchPackageSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
-  const { batchId, productId, units, packagingItemId, packagingPerUnit, notes, finalRun } =
+  const { batchId, productId, units, packagingItemId, packagingPerUnit, notes, finalRun, finishPlanAt } =
     parsed.data;
   try {
     await prisma.$transaction(async (tx) => {
@@ -201,6 +237,7 @@ export async function packageBatch(input: unknown): Promise<ActionResult> {
       if (batch.emptiedAt || batch.status === "COMPLETE" || batch.status === "DUMPED") {
         throw new Error("This batch is closed.");
       }
+      if (!isReadyToPackage(batch.status)) throw new Error("Mark the batch ready to package before recording a run.");
       if (batch.vessel) await checkTankReady(tx, companyId, batch.vessel, batchId);
       const product = await tx.product.findUniqueOrThrow({
         where: { companyId, id: productId },
@@ -212,6 +249,17 @@ export async function packageBatch(input: unknown): Promise<ActionResult> {
       const unitVolumeL = product.taxableVolumeL;
       if (remaining !== null && unitVolumeL && units * unitVolumeL > remaining + 0.001) {
         throw new Error("This run exceeds the recorded beer remaining. Check the quantity and the batch's actual yield.");
+      }
+
+      let revisedPlan: Prisma.JsonObject | undefined;
+      let revisedUnits: number | undefined;
+      if (finishPlanAt !== undefined) {
+        const targets = batch.packagingTargets;
+        if (!targets || typeof targets !== "object" || Array.isArray(targets) || targets[productId] !== finishPlanAt) {
+          throw new Error("This packaging plan changed. Refresh the batch before finishing the plan.");
+        }
+        revisedUnits = (progress.unitsByProduct[productId] ?? 0) + units;
+        revisedPlan = { ...targets, [productId]: revisedUnits };
       }
 
       // Ensure a finished-goods inventory record exists for the product.
@@ -253,9 +301,9 @@ export async function packageBatch(input: unknown): Promise<ActionResult> {
       await tx.batch.update({
         where: { companyId, id: batchId },
         data: {
-          status: finalRun && !batch.vessel?.trim() ? "COMPLETE" :
-            batch.status === "PACKAGED" || batch.status === "PLANNED" ? "CONDITIONING" : batch.status,
+          status: finalRun && !batch.vessel?.trim() ? "COMPLETE" : "READY_TO_PACKAGE",
           packageDate: new Date(),
+          packagingTargets: revisedPlan as Prisma.InputJsonObject | undefined,
           productId: product.id,
         },
       });
@@ -265,8 +313,11 @@ export async function packageBatch(input: unknown): Promise<ActionResult> {
           companyId,
           batchId,
           type: "PACKAGED",
-          notes: notes ?? `Packaged ${units} ${units === 1 ? "unit" : "units"} of ${product.name}`,
-          metadata: { productId, units, packagingItemId, packagingPerUnit, unitVolumeL } as Prisma.InputJsonValue,
+          notes: notes ?? `Packaged ${units} ${units === 1 ? "unit" : "units"} of ${product.name}${revisedUnits === undefined ? "" : ` · plan revised from ${finishPlanAt} to ${revisedUnits}`}`,
+          metadata: {
+            productId, units, packagingItemId, packagingPerUnit, unitVolumeL,
+            ...(revisedUnits === undefined ? {} : { planBefore: finishPlanAt, planAfter: revisedUnits }),
+          } as Prisma.InputJsonValue,
         },
       });
 
@@ -326,13 +377,14 @@ export async function addBatchNote(input: unknown): Promise<ActionResult> {
 }
 
 async function markCleaningDue(tx: Prisma.TransactionClient, companyId: string, vessel: string | null, batchId: string) {
-  if (!vessel?.trim()) return;
+  if (!vessel?.trim()) return null;
   const code = vessel.trim().toUpperCase();
   await checkTankVacancy(tx, companyId, code, batchId);
-  await tx.tank.updateMany({
+  const { count } = await tx.tank.updateMany({
     where: { companyId, code },
     data: { cleaningDueAt: new Date(), causticCompletedAt: null, paaCompletedAt: null },
   });
+  return count > 0 ? code : null;
 }
 
 export async function savePackagingTarget(batchId: string, productId: string, units: number): Promise<ActionResult> {
@@ -385,7 +437,7 @@ export async function recordVesselChange(batchId: string, input: unknown): Promi
         data: {
           vessel,
           actualVolume: progress.volumeKnown ? movedL + lossL + progress.packagedL + progress.lossL : batch.actualVolume,
-          status: batch.status === "PACKAGED" ? "CONDITIONING" : batch.status,
+          status: batch.status === "PACKAGED" ? "READY_TO_PACKAGE" : batch.status,
         },
       });
       await tx.batchEvent.create({
@@ -403,32 +455,52 @@ export async function recordVesselChange(batchId: string, input: unknown): Promi
   }
 }
 
-export async function emptyBatchTank(batchId: string, input: unknown): Promise<ActionResult> {
+export async function completeBatch(batchId: string, input: unknown): Promise<ActionResult<{ cleaningTank: string | null }>> {
   const { companyId, id: userId } = await requireWebUser();
-  const parsed = z.object({ remainingL: litres, reason: z.string().trim().min(1).max(1000) }).safeParse(input);
-  if (!parsed.success) return { ok: false, error: "Enter remaining litres and a reason." };
-  const { remainingL, reason } = parsed.data;
+  const parsed = z.object({
+    vessel: z.string().trim().min(1).nullable(),
+    remainingL: litres.optional(),
+    reason: z.string().trim().max(1000).optional(),
+  }).safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Check the remaining litres and reason." };
+  const { vessel, remainingL, reason } = parsed.data;
+  if (vessel && (remainingL === undefined || (remainingL > 0 && !reason))) {
+    return { ok: false, error: "Enter the litres left before emptying and explain any beer remaining." };
+  }
+
   try {
-    await prisma.$transaction(async (tx) => {
+    const cleaningTank = await prisma.$transaction(async (tx) => {
       const batch = await tx.batch.findUniqueOrThrow({ where: { companyId, id: batchId } });
-      if (batch.emptiedAt) return;
-      if (!batch.vessel?.trim() || batch.status === "PLANNED") throw new Error("This batch has no active tank.");
-      await markCleaningDue(tx, companyId, batch.vessel, batchId);
+      const currentVessel = batch.vessel?.trim() || null;
+      if (batch.emptiedAt || (batch.status === "COMPLETE" && !currentVessel)) return null;
+      if (currentVessel !== vessel) throw new Error("The assigned tank changed. Refresh the batch before completing it.");
+      if (!isReadyToPackage(batch.status) && !(vessel && (batch.status === "DUMPED" || batch.status === "COMPLETE"))) {
+        throw new Error("Mark the batch ready to package before completing it.");
+      }
+
+      const tankToClean = await markCleaningDue(tx, companyId, vessel, batchId);
+      const status = batch.status === "DUMPED" ? "DUMPED" : "COMPLETE";
       await tx.batch.update({
         where: { companyId, id: batchId },
-        data: { vessel: null, emptiedAt: new Date(), status: batch.status === "DUMPED" ? "DUMPED" : "COMPLETE" },
+        data: { status, ...(vessel ? { vessel: null, emptiedAt: new Date() } : {}) },
       });
       await tx.batchEvent.create({
         data: {
-          companyId, batchId, type: "NOTE_ADDED",
-          notes: `Emptied ${batch.vessel} · ${remainingL} L remaining · ${reason}`,
-          metadata: { action: "empty", vessel: batch.vessel, remainingL, reason, userId },
+          companyId, batchId,
+          type: vessel ? "NOTE_ADDED" : "STATUS_CHANGED",
+          notes: vessel
+            ? `${status === "COMPLETE" ? "Batch completed. " : ""}Emptied ${vessel} · ${remainingL} L left before emptying${reason ? ` · ${reason}` : ""}${tankToClean ? " · Needs cleaning" : ""}`
+            : "Batch completed",
+          metadata: vessel
+            ? { action: "empty", vessel, remainingL: remainingL ?? 0, reason: reason || null, userId }
+            : { from: batch.status, to: status, userId },
         },
       });
+      return tankToClean;
     }, { isolationLevel: "Serializable" });
     revalidateBatches(batchId);
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, error: toErrorMessage(e) };
+    return { ok: true, data: { cleaningTank } };
+  } catch (error) {
+    return { ok: false, error: toErrorMessage(error) };
   }
 }

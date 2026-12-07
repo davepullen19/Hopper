@@ -7,7 +7,6 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
   MoveRight,
-  Gauge,
   StickyNote,
 } from "lucide-react";
 
@@ -33,7 +32,6 @@ import {
 import type { ActionResult } from "@/lib/action-result";
 import {
   changeBatchStatus,
-  recordYield,
   addBatchNote,
 } from "@/app/actions/batches";
 
@@ -42,7 +40,7 @@ const STATUSES = [
   "BREWED",
   "FERMENTING",
   "CONDITIONING",
-  "PACKAGED",
+  "READY_TO_PACKAGE",
   "COMPLETE",
   "DUMPED",
 ] as const;
@@ -59,13 +57,11 @@ export function BatchActions({
 
   // dialog open state
   const [statusOpen, setStatusOpen] = useState(false);
-  const [yieldOpen, setYieldOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
 
   // form fields
-  const [newStatus, setNewStatus] = useState(status);
+  const [newStatus, setNewStatus] = useState(status === "PACKAGED" ? "READY_TO_PACKAGE" : status);
   const [statusNote, setStatusNote] = useState("");
-  const [actualVolume, setActualVolume] = useState("");
   const [note, setNote] = useState("");
 
   function run(fn: () => Promise<ActionResult<unknown>>, success: string, onDone?: () => void) {
@@ -95,14 +91,6 @@ export function BatchActions({
           onClick={() => setStatusOpen(true)}
         >
           <MoveRight className="h-4 w-4" /> Change status manually
-        </Button>
-
-        <Button
-          variant="outline"
-          disabled={pending}
-          onClick={() => setYieldOpen(true)}
-        >
-          <Gauge className="h-4 w-4" /> Record actual yield
         </Button>
 
         <Button
@@ -163,44 +151,6 @@ export function BatchActions({
               }
             >
               Apply
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Record yield */}
-      <Dialog open={yieldOpen} onOpenChange={setYieldOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Record actual yield</DialogTitle>
-          </DialogHeader>
-          <Field label="Actual volume (L)" required>
-            <Input
-              type="number"
-              step="any"
-              value={actualVolume}
-              onChange={(e) => setActualVolume(e.target.value)}
-            />
-          </Field>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setYieldOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              disabled={pending}
-              onClick={() =>
-                run(
-                  () =>
-                    recordYield({
-                      batchId,
-                      actualVolume: Number(actualVolume),
-                    }),
-                  "Yield recorded",
-                  () => setYieldOpen(false)
-                )
-              }
-            >
-              Save
             </Button>
           </DialogFooter>
         </DialogContent>

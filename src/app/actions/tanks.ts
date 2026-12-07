@@ -53,10 +53,12 @@ export async function completeTankCleaning(code: string, cycle: string, step: "c
         companyId, code, cleaningDueAt: dueAt,
         ...(step === "caustic" ? { causticCompletedAt: null } : { paaCompletedAt: null, causticCompletedAt: { not: null } }),
       },
-      data: step === "caustic" ? { causticCompletedAt: new Date() } : { paaCompletedAt: new Date() },
+      data: step === "caustic" ? { causticCompletedAt: new Date() } : { paaCompletedAt: new Date(), cleaningDueAt: null },
     });
     if (!result.count) return { ok: false, error: "This cleaning step is no longer available. Refresh the page." };
     revalidatePath("/");
+    revalidatePath("/batches");
+    revalidatePath("/batches/[id]", "layout");
     revalidatePath("/settings/brewery");
     return { ok: true };
   } catch (error) {

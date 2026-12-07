@@ -6,6 +6,7 @@ export const InventoryTypeEnum = z.enum([
   "RAW",
   "PACKAGING",
   "FINISHED_GOODS",
+  "CHEMICAL",
 ]);
 export const MovementTypeEnum = z.enum([
   "PURCHASE",
@@ -21,6 +22,7 @@ export const BatchStatusEnum = z.enum([
   "BREWED",
   "FERMENTING",
   "CONDITIONING",
+  "READY_TO_PACKAGE",
   "PACKAGED",
   "COMPLETE",
   "DUMPED",
@@ -133,16 +135,28 @@ export const batchStatusUpdateSchema = z.object({
   notes: optionalString,
 });
 
-export const batchYieldSchema = z.object({
-  batchId: z.string().min(1),
-  actualVolume: z.coerce.number().positive("Actual volume must be > 0"),
-});
+export const batchYieldSchema = z.union([
+  z.object({
+    batchId: z.string().min(1),
+    measuredRemainingL: z.number().finite().nonnegative(),
+    basis: z.object({
+      vessel: z.string().nullable(),
+      packagedL: z.number().finite().nonnegative(),
+      lossL: z.number().finite().nonnegative(),
+    }),
+  }),
+  z.object({
+    batchId: z.string().min(1),
+    actualVolume: z.coerce.number().finite().positive("Actual volume must be > 0"),
+  }),
+]);
 
 export const batchPackageSchema = z.object({
   batchId: z.string().min(1),
   productId: z.string().min(1, "Choose a finished-goods product"),
   units: z.coerce.number().int().positive("Units must be a positive integer"),
   finalRun: z.boolean().optional(),
+  finishPlanAt: z.number().int().positive().optional(),
   packagingItemId: optionalString,
   packagingPerUnit: z.coerce.number().min(0).default(1),
   notes: optionalString,

@@ -28,6 +28,9 @@ import { formatDate, formatNumber } from "@/lib/utils";
 
 type BatchRow = BatchDefaults & Pick<Batch, "status" | "actualVolume"> & {
   product: { name: string } | null;
+  displayBrewDate: Date | null;
+  activeTank: boolean;
+  tankAge: string | null;
 };
 
 const STATUSES = [
@@ -35,7 +38,7 @@ const STATUSES = [
   "BREWED",
   "FERMENTING",
   "CONDITIONING",
-  "PACKAGED",
+  "READY_TO_PACKAGE",
   "COMPLETE",
   "DUMPED",
 ] as const;
@@ -59,20 +62,20 @@ export function BatchesClient({
 
   const tankOptions = tanks.map((tank) => {
     const assigned = batches.filter((batch) => batch.vessel?.trim().toUpperCase() === tank.code);
-    const current = assigned.filter((batch) => ["BREWED", "FERMENTING", "CONDITIONING", "PACKAGED"].includes(batch.status));
+    const current = assigned.filter((batch) => ["BREWED", "FERMENTING", "CONDITIONING", "READY_TO_PACKAGE", "PACKAGED"].includes(batch.status));
     const planned = assigned.filter((batch) => batch.status === "PLANNED").length;
     const occupancy = current.length ? current.map(({ code, name }) => `${code} ${name}`).join(", ") : "Empty";
     const details = [`${formatNumber(tank.capacityL)} L`, occupancy];
     if (planned > 0) details.push(`${planned} planned`);
     if (!tank.inService) details.push("Out of service");
-    else if (tank.cleaningDueAt && !tank.paaCompletedAt) details.push("Cleaning due");
-    return { code: tank.code, label: [tank.code, ...details].join(" · "), inService: tank.inService };
+    if (tank.cleaningDueAt && !tank.paaCompletedAt) details.push("Needs cleaning");
+    return { code: tank.code, capacityL: tank.capacityL, label: [tank.code, ...details].join(" · "), inService: tank.inService };
   });
 
   const data =
     statusFilter === "ALL"
       ? batches
-      : batches.filter((b) => b.status === statusFilter);
+      : batches.filter((b) => b.status === statusFilter || (statusFilter === "READY_TO_PACKAGE" && b.status === "PACKAGED"));
 
   const columns: ColumnDef<BatchRow>[] = [
     {
@@ -116,7 +119,26 @@ export function BatchesClient({
     {
       id: "brewDate",
       header: "Brew date",
-      cell: ({ row }) => formatDate(row.original.brewDate),
+      cell: ({ row }) => {
+        const { displayBrewDate: brewDate, status } = row.original;
+        return <span className="whitespace-nowrap">
+          {brewDate ? formatDate(brewDate, "UTC") : "—"}
+          {brewDate && status === "PLANNED" && <span className="ml-1.5 text-xs text-muted-foreground">Planned</span>}
+        </span>;
+      },
+    },
+    {
+      id: "tank",
+      header: "Tank",
+      cell: ({ row }) => {
+        const { vessel, activeTank, tankAge } = row.original;
+        return vessel ? (
+          <div className="whitespace-nowrap">
+            <span>{vessel}</span>
+            {activeTank && <p className="text-xs text-muted-foreground">{tankAge ?? "Start unknown"}</p>}
+          </div>
+        ) : "—";
+      },
     },
     {
       id: "actions",

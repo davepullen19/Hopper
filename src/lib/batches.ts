@@ -1,3 +1,4 @@
+import { tankNeedsCleaning } from "@/lib/tanks";
 import type { BatchStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { allocateCode } from "@/lib/brewery-codes";
@@ -8,6 +9,8 @@ export const ACTIVE_BATCH_STATUSES: BatchStatus[] = [
   "BREWED",
   "FERMENTING",
   "CONDITIONING",
+  "READY_TO_PACKAGE",
+  "PACKAGED",
 ];
 
 export function createPlannedBatch(companyId: string, input: NewBatchInput, db?: Prisma.TransactionClient): Promise<{ id: string }> {
@@ -44,11 +47,16 @@ export async function validateBatchReferences(
   if (productId) await db.product.findUniqueOrThrow({ where: { id: productId, companyId } });
 }
 
-export const ADVANCEABLE_BATCH_STAGES = ["PLANNED", "BREWED", "FERMENTING"] as const;
+export const ADVANCEABLE_BATCH_STAGES = ["PLANNED", "BREWED", "FERMENTING", "CONDITIONING"] as const;
 
 export function advanceBatchStage(companyId: string, batchId: string, from: typeof ADVANCEABLE_BATCH_STAGES[number]) {
   if (from === "PLANNED") return startPlannedBatch(companyId, batchId);
-  return setBatchStatus(companyId, batchId, from === "BREWED" ? "FERMENTING" : "CONDITIONING", undefined, from);
+  const next = {
+    BREWED: "FERMENTING",
+    FERMENTING: "CONDITIONING",
+    CONDITIONING: "READY_TO_PACKAGE",
+  } as const;
+  return setBatchStatus(companyId, batchId, next[from], from === "CONDITIONING" ? "Marked ready to package" : undefined, from);
 }
 
 export function startPlannedBatch(companyId: string, batchId: string) {
@@ -69,7 +77,7 @@ export function startPlannedBatch(companyId: string, batchId: string) {
         batchId,
         type: "BREWED",
         notes: "Batch started / brewed",
-        metadata: { from: batch.status, to: "BREWED" } as Prisma.InputJsonValue,
+        metadata: { from: batch.status, to: "BREWED", vessel: batch.vessel } as Prisma.InputJsonValue,
       },
     });
   }, { isolationLevel: "Serializable" });
@@ -93,14 +101,22 @@ export function setBatchStatus(companyId: string, batchId: string, status: Batch
         if (tank) throw new BatchStageBlocked("Use Empty tank to close this batch and start the cleaning checklist.");
       }
     }
-    await tx.batch.update({ where: { companyId, id: batchId }, data: { status } });
+    const starting = status === "BREWED" && batch.status === "PLANNED";
+    await tx.batch.update({
+      where: { companyId, id: batchId },
+      data: { status, brewDate: starting && !batch.brewDate ? new Date() : undefined },
+    });
     await tx.batchEvent.create({
       data: {
         companyId,
         batchId,
         type: status === "DUMPED" ? "DUMPED" : "STATUS_CHANGED",
         notes: notes ?? `Status: ${batch.status} → ${status}`,
-        metadata: { from: batch.status, to: status } as Prisma.InputJsonValue,
+        metadata: {
+          from: batch.status,
+          to: status,
+          ...(starting ? { vessel: batch.vessel } : {}),
+        } as Prisma.InputJsonValue,
       },
     });
   }, { isolationLevel: "Serializable" });
@@ -111,7 +127,7 @@ export async function checkTankReady(tx: Prisma.TransactionClient, companyId: st
   const tank = await tx.tank.findUnique({ where: { companyId_code: { companyId, code } } });
   if (!tank) return null;
   if (!tank.inService) throw new BatchStageBlocked("This tank is out of service.");
-  if (tank.cleaningDueAt && (!tank.causticCompletedAt || !tank.paaCompletedAt)) {
+  if (tankNeedsCleaning(tank)) {
     throw new BatchStageBlocked("Complete both cleaning steps before using this tank.");
   }
   await checkTankVacancy(tx, companyId, code, batchId);

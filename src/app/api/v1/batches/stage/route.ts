@@ -1,3 +1,4 @@
+import { getBrewDate, getTankTiming, tankTimingEvents } from "@/lib/batch-timing";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
@@ -14,14 +15,15 @@ const actionSchema = z.union([
 
 const batchDetails = {
   id: true, code: true, name: true, status: true, vessel: true,
-  plannedVolume: true, actualVolume: true, recipeId: true, emptiedAt: true,
+  plannedVolume: true, actualVolume: true, recipeId: true, emptiedAt: true, brewDate: true, events: tankTimingEvents,
 } satisfies Prisma.BatchSelect;
 
 async function batchResponse(companyId: string, id: string) {
   const batch = await prisma.batch.findUnique({ where: { id, companyId }, select: batchDetails });
   if (!batch) return mobileError(404, "batch_missing", "Batch not found.");
   const ingredientState = await getBatchIngredientState(companyId, batch);
-  return mobileJson({ ...batch, ingredientState });
+  const { events, ...summary } = batch;
+  return mobileJson({ ...summary, ingredientState, brewDate: getBrewDate(batch), tankTiming: getTankTiming({ ...summary, events }) });
 }
 
 export const GET = mobileRoute(async (request, user) => {

@@ -1,3 +1,4 @@
+import { getBrewDate, getTankTiming, tankTimingEvents } from "@/lib/batch-timing";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { ACTIVE_BATCH_STATUSES, createPlannedBatch } from "@/lib/batches";
@@ -45,11 +46,17 @@ export const GET = mobileRoute(async (request, user) => {
       plannedVolume: true,
       actualVolume: true,
       brewDate: true,
+      emptiedAt: true,
+      events: tankTimingEvents,
       updatedAt: true,
       product: { select: { id: true, name: true } },
     },
   });
-  return mobileList(items, limit, offset);
+  return mobileList(items.map(({ events, ...batch }) => ({
+    ...batch,
+    brewDate: getBrewDate({ ...batch, events }),
+    tankTiming: getTankTiming({ ...batch, events }),
+  })), limit, offset);
 });
 
 const mobileBatchSchema = newBatchSchema.pick({

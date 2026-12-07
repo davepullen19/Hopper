@@ -10,3 +10,11 @@ export const tankDetails = z.object({
   capacityL: z.coerce.number().finite().positive("Enter a capacity greater than zero."),
   inService: z.boolean(),
 });
+
+export function tankNeedsCleaning(tank: {
+  cleaningDueAt: Date | null;
+  causticCompletedAt: Date | null;
+  paaCompletedAt: Date | null;
+}) {
+  return Boolean(tank.cleaningDueAt && (!tank.causticCompletedAt || !tank.paaCompletedAt));
+}

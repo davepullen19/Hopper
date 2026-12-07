@@ -25,6 +25,7 @@ enum InventoryType {
   RAW // raw ingredients
   PACKAGING // packaging materials
   FINISHED_GOODS // packaged, sellable product
+  CHEMICAL
 }
 
 enum MovementType {
@@ -42,6 +43,7 @@ enum BatchStatus {
   BREWED
   FERMENTING
   CONDITIONING
+  READY_TO_PACKAGE
   PACKAGED
   COMPLETE
   DUMPED
@@ -149,6 +151,7 @@ model InventoryItem {
   currentQuantity  Float         @default(0)
   reorderThreshold Float         @default(0)
   supplier         String?
+  stockDetails     Json?
   // Only set for FINISHED_GOODS items: the product they represent.
   productId        String?       @unique
   createdAt        DateTime      @default(now())
@@ -173,6 +176,7 @@ model StockMovement {
   type            MovementType
   quantity        Float // signed delta (in / +, out / -)
   notes           String?
+  receipt         Json?
   batchId         String?
   orderId         String?
   createdAt       DateTime     @default(now())

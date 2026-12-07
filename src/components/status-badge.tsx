@@ -6,6 +6,7 @@ const batchVariant: Record<string, BadgeProps["variant"]> = {
   BREWED: "info",
   FERMENTING: "info",
   CONDITIONING: "info",
+  READY_TO_PACKAGE: "warning",
   PACKAGED: "warning",
   COMPLETE: "success",
   DUMPED: "destructive",
@@ -30,7 +31,9 @@ const movementVariant: Record<string, BadgeProps["variant"]> = {
 };
 
 export function batchStatusLabel(status: string) {
-  return status === "BREWED" ? "Brewing" : humanize(status);
+  if (status === "BREWED") return "Brewing";
+  if (status === "READY_TO_PACKAGE" || status === "PACKAGED") return "Ready to package";
+  return humanize(status);
 }
 
 export function BatchStatusBadge({ status }: { status: string }) {

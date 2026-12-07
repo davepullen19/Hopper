@@ -22,12 +22,13 @@ export function formatCurrency(
   }).format(amount);
 }
 
-export function formatDate(date: Date | string | null | undefined) {
+export function formatDate(date: Date | string | null | undefined, timeZone?: string) {
   if (!date) return "—";
   return new Intl.DateTimeFormat("en-US", {
     year: "numeric",
     month: "short",
     day: "numeric",
+    timeZone,
   }).format(new Date(date));
 }
 

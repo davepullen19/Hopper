@@ -67,13 +67,14 @@ export function BatchDialog({
   batch?: BatchDefaults;
   nextBatchCode?: string | null;
   recipes: RecipeOption[];
-  tanks?: { code: string; label: string; inService: boolean }[];
+  tanks?: { code: string; label: string; inService: boolean; capacityL: number }[];
   products?: ProductOption[];
   open: boolean;
   onOpenChange: (o: boolean) => void;
 }) {
   const router = useRouter();
   const [overridingCode, setOverridingCode] = useState(false);
+  const [volumeEdited, setVolumeEdited] = useState(false);
   const displayedCode = batch?.code ?? nextBatchCode ?? "";
   const {
     register,
@@ -105,9 +106,19 @@ export function BatchDialog({
     const recipe = recipes.find((r) => r.id === id);
     if (recipe) {
       if (batch && recipe.productId) setValue("productId", recipe.productId);
-      if (!watch("plannedVolume"))
-        setValue("plannedVolume", recipe.targetBatchVolume);
+      if (!watch("plannedVolume")) {
+        const tank = tanks.find(({ code }) => code === watch("vessel"));
+        setValue("plannedVolume", tank?.capacityL ?? recipe.targetBatchVolume);
+      }
     }
+  }
+
+  function onTankChange(value: string) {
+    const tank = tanks.find((option) => option.code === value);
+    setValue("vessel", tank?.code ?? "");
+    if (volumeEdited) return;
+    const recipe = recipes.find(({ id }) => id === watch("recipeId"));
+    setValue("plannedVolume", tank?.capacityL ?? recipe?.targetBatchVolume ?? 0, { shouldValidate: true });
   }
 
   function changeOpen(next: boolean) {
@@ -130,6 +141,7 @@ export function BatchDialog({
     if (res.ok) {
       toast.success(batch ? "Batch updated" : "Planned batch created");
       reset();
+      setVolumeEdited(false);
       changeOpen(false);
       router.refresh();
     } else {
@@ -218,8 +230,9 @@ export function BatchDialog({
               label="Planned volume (L)"
               required
               error={errors.plannedVolume?.message}
+              hint={!batch && watch("vessel") ? "Defaults to tank capacity. Adjust for a smaller batch." : undefined}
             >
-              <Input type="number" step="any" {...register("plannedVolume")} />
+              <Input type="number" step="any" aria-label="Planned volume (L)" {...register("plannedVolume", { onChange: (event) => setVolumeEdited(event.target.value !== "") })} />
             </Field>
             {batch ? (
               <Field label="Vessel / tank" error={errors.vessel?.message}>
@@ -227,7 +240,7 @@ export function BatchDialog({
               </Field>
             ) : (
               <Field label="Tank" error={errors.vessel?.message}>
-                <Select value={watch("vessel") || "unassigned"} onValueChange={(value) => setValue("vessel", value === "unassigned" ? "" : value)}>
+                <Select value={watch("vessel") || "unassigned"} onValueChange={onTankChange}>
                   <SelectTrigger aria-label="Tank">
                     <SelectValue />
                   </SelectTrigger>

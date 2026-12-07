@@ -4,7 +4,7 @@ import { MissingCodeError } from "@/lib/brewery-codes";
 import { z } from "zod";
 import { mobileError, mobileJson, mobileRoute } from "@/lib/mobile-api";
 import { lookUpTank, startBatchInTank, traceabilityError } from "@/lib/traceability";
-import { tankCode } from "@/lib/tanks";
+import { tankCode, tankNeedsCleaning } from "@/lib/tanks";
 import { prisma } from "@/lib/db";
 import { ACTIVE_BATCH_STATUSES } from "@/lib/batches";
 
@@ -15,7 +15,7 @@ export const GET = mobileRoute(async (request, user) => {
       prisma.tank.findMany({
         where: { companyId: user.companyId },
         orderBy: { code: "asc" },
-        select: { code: true, name: true, capacityL: true, inService: true, cleaningDueAt: true },
+        select: { code: true, name: true, capacityL: true, inService: true, cleaningDueAt: true, causticCompletedAt: true, paaCompletedAt: true },
       }),
       prisma.batch.findMany({
         where: { companyId: user.companyId, vessel: { not: null }, status: { in: ACTIVE_BATCH_STATUSES } },
@@ -31,7 +31,7 @@ export const GET = mobileRoute(async (request, user) => {
       occupants.push(batch);
       assignments.set(code, occupants);
     }
-    return mobileJson({ items: tanks.map((tank) => ({ ...tank, batches: assignments.get(tank.code) ?? [] })) });
+    return mobileJson({ items: tanks.map((tank) => ({ ...tank, cleaningDueAt: tankNeedsCleaning(tank) ? tank.cleaningDueAt : null, batches: assignments.get(tank.code) ?? [] })) });
   }
   const label = params.get("code");
   const parts = label?.split(":") ?? [];

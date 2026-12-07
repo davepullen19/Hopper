@@ -5,37 +5,49 @@ import { useRouter } from "next/navigation";
 import { PackageCheck } from "lucide-react";
 import { toast } from "sonner";
 import { packageBatch } from "@/app/actions/batches";
+import { formatNumber } from "@/lib/utils";
 import { Field } from "@/components/form-field";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-export function PackageBatchDialog({ batchId, defaultProductId, hasVessel, products, packagingItems }: {
+export function PackageBatchDialog({ batchId, defaultProductId, products, packagingItems, remainingL, plan }: {
   batchId: string;
   defaultProductId: string | null;
-  hasVessel: boolean;
-  products: { id: string; name: string; unitSize: string }[];
+  products: { id: string; name: string; unitSize: string; taxableVolumeL: number | null }[];
   packagingItems: { id: string; name: string }[];
+  remainingL: number | null;
+  plan?: { target: number; filled: number };
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [packageOpen, setPackageOpen] = useState(false);
-  const [finalRun, setFinalRun] = useState(false);
   const [pkgProduct, setPkgProduct] = useState(defaultProductId ?? "");
   const [pkgUnits, setPkgUnits] = useState("");
   const [pkgItem, setPkgItem] = useState("");
   const [pkgPerUnit, setPkgPerUnit] = useState("1");
+  const [finishPlan, setFinishPlan] = useState(false);
+
+  const product = products.find(({ id }) => id === pkgProduct);
+  const units = Number(pkgUnits);
+  const validUnits = Number.isSafeInteger(units) && units > 0;
+  const leftInPlan = plan ? Math.max(0, plan.target - plan.filled) : 0;
+  const afterRun = Math.max(0, leftInPlan - units);
+  const canFinishShort = !!plan && validUnits && afterRun > 0;
+  const runLitres = product?.taxableVolumeL && validUnits ? product.taxableVolumeL * units : null;
+  const overRemaining = runLitres !== null && remainingL !== null && runLitres > remainingL + 0.001;
 
   function recordPackaging() {
+    if (pending || !product || !validUnits || overRemaining) return;
     startTransition(async () => {
       const result = await packageBatch({
         batchId,
         productId: pkgProduct,
         units: Number(pkgUnits),
-        finalRun,
         packagingItemId: pkgItem || undefined,
         packagingPerUnit: Number(pkgPerUnit || 1),
+        finishPlanAt: canFinishShort && finishPlan ? plan?.target : undefined,
       });
       if (!result.ok) {
         toast.error(result.error ?? "Failed");
@@ -51,16 +63,24 @@ export function PackageBatchDialog({ batchId, defaultProductId, hasVessel, produ
 
   return (
     <>
-      <Button disabled={pending} onClick={() => { setFinalRun(false); setPackageOpen(true); }}>
-        <PackageCheck className="h-4 w-4" /> Package into finished goods
+      <Button size={plan ? "sm" : "default"} variant="default" disabled={pending} onClick={() => {
+        setPkgProduct(defaultProductId ?? "");
+        setPkgUnits(plan && leftInPlan > 0 ? String(leftInPlan) : "");
+        setFinishPlan(false);
+        setPkgItem("");
+        setPkgPerUnit("1");
+        setPackageOpen(true);
+      }}>
+        <PackageCheck className="h-4 w-4" /> {plan ? "Record filled units" : "Record packaging"}
       </Button>
-      <Dialog open={packageOpen} onOpenChange={setPackageOpen}>
+      <Dialog open={packageOpen} onOpenChange={(open) => { if (!pending) setPackageOpen(open); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Package into finished goods</DialogTitle>
+            <DialogTitle>{plan ? `Record filled units · ${product?.name ?? "Product"}` : "Record packaging"}</DialogTitle>
+            <DialogDescription>Enter the units you filled in this run. Saving adds finished stock and updates the litres left to package.</DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            <Field label="Finished-goods product" required>
+            {!plan && <Field label="What did you fill?" required>
               <Select value={pkgProduct} onValueChange={setPkgProduct}>
                 <SelectTrigger>
                   <SelectValue placeholder="Select product" />
@@ -73,56 +93,72 @@ export function PackageBatchDialog({ batchId, defaultProductId, hasVessel, produ
                   ))}
                 </SelectContent>
               </Select>
-            </Field>
-            <Field label="Units produced" required>
+            </Field>}
+            {plan && <p className="text-sm text-muted-foreground">{formatNumber(plan.target)} planned · {formatNumber(plan.filled)} already filled</p>}
+            <Field label="Units filled" required hint={product ? `One unit is ${product.unitSize}.` : undefined}>
               <Input
-                type="number"
+                autoFocus type="number" min="1" step="1" aria-label="Units filled"
                 value={pkgUnits}
                 onChange={(e) => setPkgUnits(e.target.value)}
-                placeholder="480"
               />
             </Field>
-            <div className="grid grid-cols-2 gap-4">
-              <Field label="Packaging material (optional)">
-                <Select
-                  value={pkgItem || "none"}
-                  onValueChange={(v) => setPkgItem(v === "none" ? "" : v)}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="None" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">None</SelectItem>
-                    {packagingItems.map((i) => (
-                      <SelectItem key={i.id} value={i.id}>
-                        {i.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-              <Field label="Packaging per unit">
-                <Input
-                  type="number"
-                  step="any"
-                  value={pkgPerUnit}
-                  onChange={(e) => setPkgPerUnit(e.target.value)}
-                />
-              </Field>
-            </div>
-            {!hasVessel && (
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={finalRun} onChange={(event) => setFinalRun(event.target.checked)} />
-                Close batch after this run
-              </label>
+            {canFinishShort && (
+              <div className="space-y-2 rounded-md border p-3 text-sm">
+                <p className="font-medium">{finishPlan ? "This product’s plan will be complete." : `${formatNumber(afterRun)} units will stay on the plan.`}</p>
+                <label className="flex items-start gap-2 text-muted-foreground">
+                  <input className="mt-1" type="checkbox" checked={finishPlan} onChange={(event) => setFinishPlan(event.target.checked)} />
+                  Finish this product at {formatNumber((plan?.filled ?? 0) + units)} units
+                </label>
+              </div>
             )}
+            {product && validUnits && runLitres === null && (
+              <p className="text-sm text-muted-foreground">This product has no volume per unit. Hopper can record the units, but can’t calculate the litres.</p>
+            )}
+            {runLitres !== null && (
+              <p className="rounded-md bg-muted px-3 py-2 text-sm" aria-live="polite">
+                {formatNumber(runLitres, 3)} L in this run
+                {remainingL !== null && !overRemaining && ` · ${formatNumber(Math.max(0, remainingL - runLitres), 3)} L left after saving`}
+                {overRemaining && <span className="block text-destructive">This run exceeds the beer left to package.</span>}
+              </p>
+            )}
+            <details>
+              <summary className="cursor-pointer text-sm font-medium">Track packaging materials <span className="font-normal text-muted-foreground">· Optional</span></summary>
+              <div className="mt-2 grid grid-cols-2 gap-4">
+                <Field label="Packaging material (optional)">
+                  <Select
+                    value={pkgItem || "none"}
+                    onValueChange={(v) => setPkgItem(v === "none" ? "" : v)}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="None" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">None</SelectItem>
+                      {packagingItems.map((i) => (
+                        <SelectItem key={i.id} value={i.id}>
+                          {i.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field label="Packaging per unit">
+                  <Input
+                    type="number"
+                    step="any"
+                    value={pkgPerUnit}
+                    onChange={(e) => setPkgPerUnit(e.target.value)}
+                  />
+                </Field>
+              </div>
+            </details>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setPackageOpen(false)}>
               Cancel
             </Button>
-            <Button disabled={pending} onClick={recordPackaging}>
-              Package
+            <Button disabled={pending || !product || !validUnits || overRemaining} onClick={recordPackaging}>
+              {pending ? "Saving…" : "Save packaging run"}
             </Button>
           </DialogFooter>
         </DialogContent>

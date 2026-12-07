@@ -1,5 +1,7 @@
 "use server";
 
+import { Prisma } from "@prisma/client";
+import { receiptSchema, stockDetailsSchema } from "@/lib/inventory-details";
 import { revalidatePath } from "next/cache";
 import { requireWebUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
@@ -13,6 +15,7 @@ import { recordMovement } from "@/lib/inventory";
 
 function revalidateInventory() {
   revalidatePath("/inventory");
+  revalidatePath("/inventory/[id]", "page");
   revalidatePath("/stock-movements");
   revalidatePath("/");
 }
@@ -100,5 +103,63 @@ export async function createStockMovement(
     return { ok: true };
   } catch (e) {
     return { ok: false, error: toErrorMessage(e) };
+  }
+}
+
+export async function addInventoryStock(input: unknown): Promise<ActionResult> {
+  const { companyId } = await requireWebUser();
+  const parsed = receiptSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid receipt." };
+  const { id, inventoryItemId, quantity, notes, unitCost, ...receipt } = parsed.data;
+
+  try {
+    await prisma.$transaction((tx) => recordMovement(tx, companyId, {
+      id,
+      inventoryItemId,
+      type: "PURCHASE",
+      quantity,
+      notes: notes || "Stock received",
+      receipt: { ...receipt, ...(unitCost === undefined ? {} : { unitCost }) },
+    }));
+    revalidateInventory();
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      const saved = await prisma.stockMovement.findFirst({ where: { id, companyId, inventoryItemId, type: "PURCHASE" } });
+      if (saved) return { ok: true };
+    }
+    return { ok: false, error: toErrorMessage(error) };
+  }
+}
+
+export async function saveInventoryDetails(id: string, input: unknown): Promise<ActionResult> {
+  const { companyId } = await requireWebUser();
+  const parsed = stockDetailsSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Check the supplier, pack size and substitution quantities." };
+  const { supplierOffers, substitutions } = parsed.data;
+  const substituteIds = [...new Set(substitutions.map((option) => option.itemId))];
+  if (substituteIds.includes(id) || substituteIds.length !== substitutions.length) {
+    return { ok: false, error: "Choose a different ingredient for each substitution." };
+  }
+  try {
+    await prisma.$transaction(async (tx) => {
+      const count = await tx.inventoryItem.count({
+        where: { id: { in: substituteIds }, companyId, type: "RAW" },
+      });
+      if (count !== substituteIds.length) throw new Error("A substitute ingredient is unavailable.");
+      await tx.inventoryItem.update({
+        where: { id, companyId },
+        data: { stockDetails: {
+          supplierOffers: supplierOffers.map(({ packPrice, ...offer }) => ({
+            ...offer, ...(packPrice === undefined ? {} : { packPrice }),
+          })),
+          substitutions,
+        } },
+      });
+    });
+    revalidateInventory();
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: toErrorMessage(error) };
   }
 }

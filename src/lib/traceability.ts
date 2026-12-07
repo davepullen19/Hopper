@@ -1,3 +1,4 @@
+import { tankNeedsCleaning } from "@/lib/tanks";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
@@ -31,6 +32,7 @@ const batchSummary = {
   vessel: true,
   plannedVolume: true,
   actualVolume: true,
+  brewDate: true,
 } satisfies Prisma.BatchSelect;
 
 async function tankOccupant(db: Prisma.TransactionClient, companyId: string, vessel: string) {
@@ -58,7 +60,7 @@ export async function lookUpTank(companyId: string, vessel: string) {
     select: batchSummary,
     orderBy: [{ createdAt: "desc" }, { id: "asc" }],
   });
-  return { vessel, tank, batch, planned };
+  return { vessel, tank: { ...tank, cleaningDueAt: tankNeedsCleaning(tank) ? tank.cleaningDueAt : null }, batch, planned };
 }
 
 function markBatchStarted(tx: Prisma.TransactionClient, companyId: string, vessel: string, batch: { id: string; brewDate: Date | null }) {
@@ -94,7 +96,7 @@ export function startBatchInTank(companyId: string, vessel: string, input: strin
     if (!tank.inService) {
       throw new TraceabilityError(409, "tank_out_of_service", "This tank is out of service.");
     }
-    if (tank.cleaningDueAt) {
+    if (tankNeedsCleaning(tank)) {
       throw new TraceabilityError(409, "tank_needs_cleaning", "Complete the tank cleaning before assigning or starting a batch.");
     }
     if (occupant && occupant.id !== batchId) {

@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { AddStockButton } from "./add-stock-button";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -44,7 +46,7 @@ import {
   createStockMovement,
 } from "@/app/actions/inventory";
 
-const TYPES = ["RAW", "PACKAGING", "FINISHED_GOODS"] as const;
+const TYPES = ["RAW", "PACKAGING", "CHEMICAL", "FINISHED_GOODS"] as const;
 const MOVEMENT_TYPES = [
   "PURCHASE",
   "CONSUME",
@@ -308,7 +310,7 @@ export function InventoryClient({ items }: { items: InventoryItem[] }) {
       accessorKey: "name",
       header: "Name",
       cell: ({ row }) => (
-        <span className="font-medium">{row.original.name}</span>
+        <Link className="font-medium hover:underline" href={`/inventory/${row.original.id}`}>{row.original.name}</Link>
       ),
     },
     {
@@ -353,6 +355,7 @@ export function InventoryClient({ items }: { items: InventoryItem[] }) {
       header: "",
       cell: ({ row }) => (
         <div className="flex justify-end gap-1">
+          <AddStockButton item={row.original} compact />
           <Button
             variant="ghost"
             size="icon"

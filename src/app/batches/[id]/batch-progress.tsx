@@ -11,13 +11,19 @@ import { BatchStatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import type { PackagingVolume } from "@/lib/production";
+import { MarkReadyButton } from "./mark-ready-button";
+import { isReadyToPackage } from "@/lib/batch-status";
+import { BatchYield } from "./batch-yield";
+import { CompleteBatchButton } from "./complete-batch-button";
 import { cn, formatNumber } from "@/lib/utils";
 
 const stages = [
   { status: "PLANNED", label: "Planned" },
   { status: "BREWED", label: "Brewing" },
   { status: "FERMENTING", label: "Fermenting" },
-  { status: "CONDITIONING", label: "Conditioning & packaging" },
+  { status: "CONDITIONING", label: "Conditioning" },
+  { status: "READY_TO_PACKAGE", label: "Ready to package" },
   { status: "COMPLETE", label: "Complete" },
 ] as const;
 
@@ -27,16 +33,20 @@ const nextActions = {
   FERMENTING: { label: "Start conditioning", description: "Move the batch to Conditioning and record the change in Activity." },
 };
 
-export function BatchProgress({ batchId, status, remainingL, ingredientState }: {
+export function BatchProgress({ batchId, status, vessel, actualVolume, remainingL, yieldProgress, ingredientState }: {
   batchId: string;
   status: BatchStatus;
+  vessel: string | null;
+  actualVolume: number | null;
   remainingL: number | null;
+  yieldProgress: PackagingVolume | null;
   ingredientState: "recorded" | "pending" | null;
 }) {
   const router = useRouter();
   const [confirming, setConfirming] = useState<keyof typeof nextActions | "ingredients" | null>(null);
   const [pending, startTransition] = useTransition();
-  const displayedStatus = status === "PACKAGED" ? "CONDITIONING" : status;
+  const ready = isReadyToPackage(status);
+  const displayedStatus = ready ? "READY_TO_PACKAGE" : status;
   const current = stages.findIndex((stage) => stage.status === displayedStatus);
   const next = status === "PLANNED" || status === "BREWED" || status === "FERMENTING" ? status : null;
   const confirmation = confirming === "ingredients"
@@ -67,7 +77,7 @@ export function BatchProgress({ batchId, status, remainingL, ingredientState }: 
       </CardHeader>
       <CardContent className="space-y-4">
         {current < 0 ? <BatchStatusBadge status={status} /> : (
-          <ol className="grid py-1 sm:grid-cols-5" aria-label="Batch stages">
+          <ol className="grid py-1 sm:grid-cols-6" aria-label="Batch stages">
             {stages.map(({ status: stage, label }, index) => {
               const active = index === current && displayedStatus !== "COMPLETE";
               const complete = index < current || displayedStatus === "COMPLETE";
@@ -100,17 +110,30 @@ export function BatchProgress({ batchId, status, remainingL, ingredientState }: 
             })}
           </ol>
         )}
-        {(next || displayedStatus === "CONDITIONING") && (
+        {ready && yieldProgress && (
+          <BatchYield batchId={batchId} vessel={vessel} actualVolume={actualVolume} remainingL={remainingL} progress={yieldProgress} />
+        )}
+        {(next || ready || status === "CONDITIONING") && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-            {displayedStatus === "CONDITIONING" ? (
+            {ready ? (
               <>
                 <p className="text-sm text-muted-foreground">
-                  {remainingL === null ? "See packaging totals and tank actions." : `${formatNumber(remainingL)} L remaining to package`}
+                  {remainingL === null ? "Record packaging runs, then complete the batch." : `${formatNumber(remainingL)} L remaining to package`}
                 </p>
-                <Button asChild>
-                  <Link href={`/batches/${batchId}/packaging`}>Open packaging <ArrowRight /></Link>
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button asChild>
+                    <Link href={`/batches/${batchId}/packaging`}>Open packaging <ArrowRight /></Link>
+                  </Button>
+                  <CompleteBatchButton batchId={batchId} vessel={vessel} remainingL={remainingL} />
+                </div>
               </>
+            ) : status === "CONDITIONING" ? (
+              <div className="flex flex-wrap gap-2">
+                <MarkReadyButton batchId={batchId} />
+                <Button asChild variant="outline">
+                  <Link href={`/batches/${batchId}/packaging`}>Plan packaging</Link>
+                </Button>
+              </div>
             ) : next && (
               <Button onClick={() => setConfirming(next)} disabled={pending}>
                 {nextActions[next].label} <ArrowRight />

@@ -5,10 +5,11 @@ import { StockMovementsClient } from "./stock-movements-client";
 
 export const dynamic = "force-dynamic";
 
-export default async function StockMovementsPage() {
+export default async function StockMovementsPage({ searchParams }: { searchParams: Promise<{ item?: string }> }) {
   const { companyId } = await requireWebUser();
+  const { item } = await searchParams;
   const movements = await prisma.stockMovement.findMany({
-    where: { companyId },
+    where: { companyId, inventoryItemId: typeof item === "string" && item ? item : undefined },
     orderBy: { createdAt: "desc" },
     take: 500,
     include: {
@@ -36,7 +37,7 @@ export default async function StockMovementsPage() {
     <div>
       <PageHeader
         title="Stock Movements"
-        description="The latest 500 changes to available stock."
+        description={item ? "The latest 500 changes for this inventory item." : "The latest 500 changes to available stock."}
       />
       <StockMovementsClient movements={rows} />
     </div>
