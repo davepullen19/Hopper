@@ -7,7 +7,7 @@ import type { BatchStatus } from "@prisma/client";
 import { ArrowRight, Check, FlaskConical, LoaderCircle } from "lucide-react";
 import { toast } from "sonner";
 import { advanceBatch, consumeIngredients } from "@/app/actions/batches";
-import { BatchStatusBadge } from "@/components/status-badge";
+import { BatchStatusBadge, batchStatusAccent } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -47,6 +47,7 @@ export function BatchProgress({ batchId, status, vessel, actualVolume, remaining
   const [pending, startTransition] = useTransition();
   const ready = isReadyToPackage(status);
   const displayedStatus = ready ? "READY_TO_PACKAGE" : status;
+  const accent = batchStatusAccent(status);
   const current = stages.findIndex((stage) => stage.status === displayedStatus);
   const next = status === "PLANNED" || status === "BREWED" || status === "FERMENTING" ? status : null;
   const confirmation = confirming === "ingredients"
@@ -81,6 +82,7 @@ export function BatchProgress({ batchId, status, vessel, actualVolume, remaining
             {stages.map(({ status: stage, label }, index) => {
               const active = index === current && displayedStatus !== "COMPLETE";
               const complete = index < current || displayedStatus === "COMPLETE";
+              const finished = stage === "COMPLETE" && displayedStatus === "COMPLETE";
               return (
                 <li key={stage} aria-current={active ? "step" : undefined}
                   className="relative flex min-h-12 items-start gap-3 sm:flex-col sm:gap-2 sm:pr-3">
@@ -92,16 +94,23 @@ export function BatchProgress({ batchId, status, vessel, actualVolume, remaining
                   )}
                   <span aria-hidden="true" className={cn(
                     "relative z-10 grid size-6 shrink-0 place-items-center rounded-full border-2 bg-card",
-                    complete && "border-foreground bg-foreground text-background",
-                    active && "border-blue-600 text-blue-600 ring-4 ring-blue-500/15 dark:border-blue-400 dark:text-blue-400",
+                    complete && !finished && "border-foreground bg-foreground text-background",
+                    finished && cn("border-current", accent),
+                    active && cn("border-current", accent),
                     !active && !complete && "border-border",
                   )}>
                     {complete && <Check className="size-3.5" strokeWidth={2.5} />}
-                    {active && <span className="size-2 rounded-full bg-current" />}
+                    {active && (
+                      <>
+                        <span className="batch-stage-radar pointer-events-none absolute inset-0 rounded-full border border-current" />
+                        <span className="batch-stage-radar batch-stage-radar-echo pointer-events-none absolute inset-0 rounded-full border border-current" />
+                        <span className="relative size-2 rounded-full bg-current" />
+                      </>
+                    )}
                   </span>
                   <div className="pb-3 sm:pb-0">
                     <p className={cn("text-sm leading-6", active || complete ? "font-medium" : "text-muted-foreground")}>{label}</p>
-                    <p className={cn("text-xs", active ? "font-medium text-blue-700 dark:text-blue-400" : "text-muted-foreground")}>
+                    <p className={cn("text-xs", active || finished ? cn("font-medium", accent) : "text-muted-foreground")}>
                       {complete ? "Done" : active ? "Current" : "Upcoming"}
                     </p>
                   </div>

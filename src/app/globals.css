@@ -57,6 +57,29 @@
     @apply bg-background text-foreground;
   }
 }
+@media (prefers-reduced-motion: no-preference) {
+  .batch-stage-radar {
+    opacity: 0;
+    animation: batch-stage-radar 3.2s infinite;
+  }
+
+  .batch-stage-radar-echo {
+    animation-delay: 280ms;
+    --radar-opacity: 0.24;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .batch-stage-radar {
+    display: none;
+  }
+}
+
+@keyframes batch-stage-radar {
+  0% { opacity: var(--radar-opacity, 0.52); transform: scale(0.98); animation-timing-function: cubic-bezier(0.15, 0.6, 0.35, 1); }
+  60%, 100% { opacity: 0; transform: scale(1.85); }
+}
+
 @media print {
   body:has(.hopper-qr-label) aside,
   body:has(.hopper-qr-label) header {
