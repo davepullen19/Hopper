@@ -88,9 +88,9 @@ export const POST = mobileRoute(async (request, user) => {
     });
     if (!material) return mobileError(400, "invalid_material", "Choose a packaging material.");
   }
-  const result = await (data.action === "plan" ? updatePackagingPlan(companyId, data.batchId, data.productId, data.units)
-    : data.action === "record" ? recordPackagingRun(companyId, data)
-    : data.action === "yield" ? saveBatchYield(companyId, data)
-    : closePackagedBatch(companyId, user.id, data.batchId, data));
+  const result = await (data.action === "plan" ? updatePackagingPlan(companyId, data.batchId, data.productId, data.units, user)
+    : data.action === "record" ? recordPackagingRun(companyId, data, user)
+    : data.action === "yield" ? saveBatchYield(companyId, data, user)
+    : closePackagedBatch(companyId, user, data.batchId, data));
   return result.ok ? mobileJson({ ok: true }) : mobileError(409, "packaging_blocked", result.error ?? "Could not update packaging.");
 }, editors);

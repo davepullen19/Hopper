@@ -130,9 +130,9 @@ export const packagingLotWhere = {
   inventoryItem: { product: { packageType: { in: ["KEG", "CASK"] } } },
 } satisfies Prisma.StockMovementWhereInput;
 
-export async function findLot(db: Prisma.TransactionClient, companyId: string, id: string) {
+export async function findLot(db: Prisma.TransactionClient, companyId: string, id: string, allowSmallPack = false) {
   const lot = await db.stockMovement.findFirst({
-    where: { companyId, id, ...packagingLotWhere },
+    where: { companyId, id, ...(allowSmallPack ? printablePackagingLotWhere : packagingLotWhere) },
     select: {
       id: true,
       quantity: true,
@@ -177,7 +177,7 @@ export async function recordDispatchInTransaction(
     throw new TraceabilityError(409, "dispatch_conflict", "This dispatch reference is already in use.");
   }
 
-  const lot = await findLot(tx, companyId, input.lotId);
+  const lot = await findLot(tx, companyId, input.lotId, !trackedContainer);
   const order = await tx.order.findUnique({
     where: { companyId, id: input.orderId },
     select: { status: true, lineItems: { where: { companyId, productId: lot.product.id } } },

@@ -1,5 +1,6 @@
 "use server";
 
+import { logBatchActivity, logUserActivity } from "@/lib/user-activity";
 import { closePackagedBatch, markCleaningDue, recordPackagingRun, revalidateBatches, saveBatchYield, updatePackagingPlan } from "@/lib/batch-packaging";
 
 import { revalidatePath } from "next/cache";
@@ -24,12 +25,13 @@ import { getPackagingProgress } from "@/lib/production";
 // ---------- CRUD ----------
 
 export async function createBatch(input: unknown): Promise<ActionResult<string>> {
-  const { companyId } = await requireWebUser();
+  const actor = await requireWebUser();
+  const { companyId } = actor;
   const parsed = newBatchSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
   try {
-    const batch = await createPlannedBatch(companyId, parsed.data);
+    const batch = await createPlannedBatch(companyId, parsed.data, undefined, actor);
     revalidateBatches(batch.id);
     return { ok: true, data: batch.id };
   } catch (e) {
@@ -41,7 +43,8 @@ export async function updateBatch(
   id: string,
   input: unknown
 ): Promise<ActionResult> {
-  const { companyId } = await requireWebUser();
+  const actor = await requireWebUser();
+  const { companyId } = actor;
   const parsed = batchSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
@@ -58,7 +61,7 @@ export async function updateBatch(
         await checkTankReady(tx, companyId, vessel, id);
       }
       await validateBatchReferences(tx, companyId, recipeId, productId);
-      await tx.batch.update({
+      const updated = await tx.batch.update({
         where: { companyId, id },
         data: {
           ...rest,
@@ -71,6 +74,7 @@ export async function updateBatch(
           plannedPackageDate: plannedPackageDate === undefined ? undefined : plannedPackageDate ? new Date(plannedPackageDate) : null,
         },
       });
+      await logBatchActivity(tx, actor, updated, "Edited batch details");
       if (vessel !== existingVessel && hasActiveTank({ ...batch, vessel })) {
         await tx.batchEvent.create({
           data: {
@@ -89,7 +93,8 @@ export async function updateBatch(
 }
 
 export async function deleteBatch(id: string): Promise<ActionResult> {
-  const { companyId } = await requireWebUser();
+  const actor = await requireWebUser();
+  const { companyId } = actor;
   try {
     await prisma.$transaction(async (tx) => {
       const trackedEvent = await tx.containerEvent.findFirst({
@@ -97,7 +102,8 @@ export async function deleteBatch(id: string): Promise<ActionResult> {
         select: { id: true },
       });
       if (trackedEvent) throw new Error("This batch has tracked container history and cannot be deleted.");
-      await tx.batch.delete({ where: { companyId, id } });
+      const batch = await tx.batch.delete({ where: { companyId, id } });
+      await logUserActivity(tx, actor, "Deleted batch", batch.code);
     }, { isolationLevel: "Serializable" });
     revalidateBatches();
     return { ok: true };
@@ -109,11 +115,12 @@ export async function deleteBatch(id: string): Promise<ActionResult> {
 // ---------- Batch actions (each writes a BatchEvent) ----------
 
 export async function advanceBatch(batchId: string, from: unknown): Promise<ActionResult> {
-  const { companyId } = await requireWebUser();
+  const actor = await requireWebUser();
+  const { companyId } = actor;
   const stage = z.enum(ADVANCEABLE_BATCH_STAGES).safeParse(from);
   if (!stage.success) return { ok: false, error: "Choose a valid batch stage." };
   try {
-    await advanceBatchStage(companyId, batchId, stage.data);
+    await advanceBatchStage(companyId, batchId, stage.data, actor);
     revalidateBatches(batchId);
     return { ok: true };
   } catch (error) {
@@ -131,9 +138,10 @@ export async function advanceBatch(batchId: string, from: unknown): Promise<Acti
  * stock movement per ingredient plus a single INGREDIENT_CONSUMED batch event.
  */
 export async function consumeIngredients(batchId: string): Promise<ActionResult> {
-  const { companyId } = await requireWebUser();
+  const actor = await requireWebUser();
+  const { companyId } = actor;
   try {
-    await recordBatchIngredients(companyId, batchId);
+    await recordBatchIngredients(companyId, batchId, actor);
     revalidateBatches(batchId);
     return { ok: true };
   } catch (e) {
@@ -142,13 +150,14 @@ export async function consumeIngredients(batchId: string): Promise<ActionResult>
 }
 
 export async function changeBatchStatus(input: unknown): Promise<ActionResult> {
-  const { companyId } = await requireWebUser();
+  const actor = await requireWebUser();
+  const { companyId } = actor;
   const parsed = batchStatusUpdateSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
   const { batchId, status, notes } = parsed.data;
   try {
-    await setBatchStatus(companyId, batchId, status, notes);
+    await setBatchStatus(companyId, batchId, status, actor, notes);
     revalidateBatches(batchId);
     return { ok: true };
   } catch (e) {
@@ -157,22 +166,25 @@ export async function changeBatchStatus(input: unknown): Promise<ActionResult> {
 }
 
 export async function recordYield(input: unknown): Promise<ActionResult> {
-  const { companyId } = await requireWebUser();
-  return saveBatchYield(companyId, input);
+  const actor = await requireWebUser();
+  const { companyId } = actor;
+  return saveBatchYield(companyId, input, actor);
 }
 
 export async function packageBatch(input: unknown): Promise<ActionResult> {
-  const { companyId } = await requireWebUser();
-  return recordPackagingRun(companyId, input);
+  const actor = await requireWebUser();
+  const { companyId } = actor;
+  return recordPackagingRun(companyId, input, actor);
 }
 
 export async function renameBatch(batchId: string, nickname: unknown): Promise<ActionResult> {
-  const { companyId } = await requireWebUser();
+  const actor = await requireWebUser();
+  const { companyId } = actor;
   const parsed = batchNicknameSchema.safeParse(nickname);
   if (!parsed.success) return { ok: false, error: "Enter a valid nickname." };
 
   try {
-    await updateBatchNickname(companyId, batchId, parsed.data);
+    await updateBatchNickname(companyId, batchId, parsed.data, actor);
     revalidatePath("/batches");
   revalidatePath("/batches/planned");
     revalidatePath("/batches/history");
@@ -186,15 +198,17 @@ export async function renameBatch(batchId: string, nickname: unknown): Promise<A
 }
 
 export async function addBatchNote(input: unknown): Promise<ActionResult> {
-  const { companyId } = await requireWebUser();
+  const actor = await requireWebUser();
+  const { companyId } = actor;
   const parsed = batchNoteSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
   const { batchId, notes } = parsed.data;
   try {
-    await prisma.batch.findUniqueOrThrow({ where: { id: batchId, companyId } });
-    await prisma.batchEvent.create({
-      data: { companyId, batchId, type: "NOTE_ADDED", notes },
+    await prisma.$transaction(async (tx) => {
+      const batch = await tx.batch.findUniqueOrThrow({ where: { id: batchId, companyId } });
+      await tx.batchEvent.create({ data: { companyId, batchId, type: "NOTE_ADDED", notes } });
+      await logBatchActivity(tx, actor, batch, "Added batch note");
     });
     revalidateBatches(batchId);
     return { ok: true };
@@ -204,14 +218,16 @@ export async function addBatchNote(input: unknown): Promise<ActionResult> {
 }
 
 export async function savePackagingTarget(batchId: string, productId: string, units: number): Promise<ActionResult> {
-  const { companyId } = await requireWebUser();
-  return updatePackagingPlan(companyId, batchId, productId, units);
+  const actor = await requireWebUser();
+  const { companyId } = actor;
+  return updatePackagingPlan(companyId, batchId, productId, units, actor);
 }
 
 const litres = z.number().finite().nonnegative();
 
 export async function recordVesselChange(batchId: string, input: unknown): Promise<ActionResult> {
-  const { companyId, id: userId } = await requireWebUser();
+  const actor = await requireWebUser();
+  const { companyId, id: userId } = actor;
   const parsed = z.object({
     vessel: z.string().trim().min(1).max(60).transform((value) => value.toUpperCase()),
     movedL: litres.positive(),
@@ -231,6 +247,7 @@ export async function recordVesselChange(batchId: string, input: unknown): Promi
       if (movedL > tank.capacityL) throw new Error("The transfer exceeds the destination tank capacity.");
       const progress = await getPackagingProgress(tx, companyId, batchId);
       await markCleaningDue(tx, companyId, batch.vessel, batchId);
+      await logBatchActivity(tx, actor, batch, `Transferred batch to ${vessel}`);
       await tx.batch.update({
         where: { companyId, id: batchId },
         data: {
@@ -255,6 +272,6 @@ export async function recordVesselChange(batchId: string, input: unknown): Promi
 }
 
 export async function completeBatch(batchId: string, input: unknown): Promise<ActionResult<{ cleaningTank: string | null }>> {
-  const { companyId, id } = await requireWebUser();
-  return closePackagedBatch(companyId, id, batchId, input);
+  const actor = await requireWebUser();
+  return closePackagedBatch(actor.companyId, actor, batchId, input);
 }

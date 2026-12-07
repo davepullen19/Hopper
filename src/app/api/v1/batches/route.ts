@@ -78,7 +78,7 @@ export const POST = mobileRoute(async (request, user) => {
   }
 
   try {
-    return mobileJson(await createPlannedBatch(user.companyId, input.data), 201);
+    return mobileJson(await createPlannedBatch(user.companyId, input.data, undefined, user), 201);
   } catch (error) {
     if (error instanceof MissingCodeError) return mobileError(400, "missing_code", error.message);
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -11,7 +12,7 @@ import { toast } from "sonner";
 import { DataTable } from "@/components/data-table";
 import { Field } from "@/components/form-field";
 import { ConfirmButton } from "@/components/confirm-button";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -254,7 +255,11 @@ export function UsersClient({
       accessorKey: "name",
       header: "Name",
       cell: ({ row }) => (
-        <span className="font-medium">{row.original.name}</span>
+        isAdmin || row.original.id === currentUserId ? (
+          <Link className="font-medium hover:underline" href={{ pathname: "/users/activity", query: { user: row.original.id } }}>
+            {row.original.name}
+          </Link>
+        ) : <span className="font-medium">{row.original.name}</span>
       ),
     },
     { accessorKey: "email", header: "Email" },
@@ -327,11 +332,16 @@ export function UsersClient({
         data={users}
         searchPlaceholder="Search users…"
         toolbar={
-          isAdmin ? (
-            <Button onClick={() => setCreateOpen(true)}>
-              <Plus className="h-4 w-4" /> Add user
-            </Button>
-          ) : undefined
+          <div className="flex flex-wrap gap-2">
+            <Link href="/users/activity" className={buttonVariants({ variant: "outline" })}>
+              {isAdmin ? "Team activity" : "My activity"}
+            </Link>
+            {isAdmin && (
+              <Button onClick={() => setCreateOpen(true)}>
+                <Plus className="h-4 w-4" /> Add user
+              </Button>
+            )}
+          </div>
         }
       />
       {isAdmin && (

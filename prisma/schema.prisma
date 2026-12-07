@@ -177,6 +177,7 @@ model StockMovement {
   quantity        Float // signed delta (in / +, out / -)
   notes           String?
   receipt         Json?
+  dutyInputs      Json?
   batchId         String?
   orderId         String?
   createdAt       DateTime     @default(now())
@@ -363,6 +364,7 @@ model DispatchLot {
   order Order         @relation(fields: [orderId], references: [id], onDelete: Restrict)
   lot   StockMovement @relation(fields: [lotId], references: [id], onDelete: Restrict)
   containerEvent ContainerEvent?
+  dutyReview     Json?
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
 
@@ -386,6 +388,7 @@ model Company {
   legacyTankLabels Boolean @default(false)
 
   users             User[]
+  userActivity      UserActivity[]
   products          Product[]
   recipes           Recipe[]
   recipeIngredients RecipeIngredient[]
@@ -394,6 +397,9 @@ model Company {
   batches           Batch[]
   tanks             Tank[]
   dutyRecords       DutyRecord[]
+  dutyReturns       DutyReturn[]
+  dutyYears         DutyProductionYear[]
+  dutyRegistration DutyRegistration?
   batchEvents       BatchEvent[]
   customers         Customer[]
   orders            Order[]
@@ -545,4 +551,60 @@ model LeadActivity {
   author User? @relation(fields: [authorId], references: [id], onDelete: SetNull)
 
   @@index([leadId, occurredOn])
+}
+
+model UserActivity {
+  id          String   @id @default(cuid())
+  companyId   String
+  actorId     String
+  actorName   String
+  action      String
+  subject     String?
+  createdAt   DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  // Keep the actor snapshot if their login is removed.
+  @@index([companyId, actorId, createdAt, id])
+  @@index([companyId, createdAt, id])
+}
+
+model DutyReturn {
+  companyId String
+  month String
+  snapshot Json
+  reviewedBy String
+  reviewedAt DateTime @default(now())
+  filedAt DateTime?
+  paidAt DateTime?
+  filingReference String?
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@id([companyId, month])
+}
+
+model DutyProductionYear {
+  companyId String
+  year Int
+  previousActualHl Decimal
+  currentEstimateHl Decimal
+  claimRelief Boolean
+  verifiedRates Json?
+  confirmedAt DateTime @default(now())
+  confirmedBy String
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@id([companyId, year])
+}
+
+model DutyRegistration {
+  companyId String @id
+  appaId String?
+  brewerAccount String?
+  dutyReference String?
+  vatNumber String?
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
 }

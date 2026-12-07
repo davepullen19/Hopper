@@ -1,3 +1,5 @@
+import { logBatchActivity, type ActivityActor } from "@/lib/user-activity";
+import { humanize } from "@/lib/utils";
 import { tankNeedsCleaning } from "@/lib/tanks";
 import type { BatchStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -13,9 +15,12 @@ export const ACTIVE_BATCH_STATUSES: BatchStatus[] = [
   "PACKAGED",
 ];
 
-export function createPlannedBatch(companyId: string, input: NewBatchInput, db?: Prisma.TransactionClient): Promise<{ id: string }> {
-  if (!db) return prisma.$transaction((tx) => createPlannedBatch(companyId, input, tx));
-  return insertPlannedBatch(companyId, input, db);
+export function createPlannedBatch(companyId: string, input: NewBatchInput, db?: Prisma.TransactionClient, actor?: ActivityActor): Promise<{ id: string }> {
+  if (!db) return prisma.$transaction((tx) => createPlannedBatch(companyId, input, tx, actor));
+  return insertPlannedBatch(companyId, input, db).then(async (batch) => {
+    if (actor) await logBatchActivity(db, actor, batch, "Created batch");
+    return { id: batch.id };
+  });
 }
 
 async function insertPlannedBatch(companyId: string, { code, name, recipeId, productId, brewDate, plannedPackageDate, ...details }: NewBatchInput, db: Prisma.TransactionClient) {
@@ -34,15 +39,18 @@ async function insertPlannedBatch(companyId: string, { code, name, recipeId, pro
       status: "PLANNED",
       events: { create: { companyId, type: "CREATED", notes: "Batch created" } },
     },
-    select: { id: true },
+    select: { id: true, code: true },
   });
 }
 
-export function updateBatchNickname(companyId: string, batchId: string, nickname: string) {
-  return prisma.batch.update({
-    where: { companyId, id: batchId },
-    data: { name: nickname },
-    select: { id: true },
+export function updateBatchNickname(companyId: string, batchId: string, nickname: string, actor: ActivityActor) {
+  return prisma.$transaction(async (tx) => {
+    const batch = await tx.batch.update({
+      where: { companyId, id: batchId },
+      data: { name: nickname },
+      select: { id: true, code: true },
+    });
+    await logBatchActivity(tx, actor, batch, "Changed batch nickname");
   });
 }
 
@@ -58,17 +66,17 @@ export async function validateBatchReferences(
 
 export const ADVANCEABLE_BATCH_STAGES = ["PLANNED", "BREWED", "FERMENTING", "CONDITIONING"] as const;
 
-export function advanceBatchStage(companyId: string, batchId: string, from: typeof ADVANCEABLE_BATCH_STAGES[number]) {
-  if (from === "PLANNED") return startPlannedBatch(companyId, batchId);
+export function advanceBatchStage(companyId: string, batchId: string, from: typeof ADVANCEABLE_BATCH_STAGES[number], actor: ActivityActor) {
+  if (from === "PLANNED") return startPlannedBatch(companyId, batchId, actor);
   const next = {
     BREWED: "FERMENTING",
     FERMENTING: "CONDITIONING",
     CONDITIONING: "READY_TO_PACKAGE",
   } as const;
-  return setBatchStatus(companyId, batchId, next[from], from === "CONDITIONING" ? "Marked ready to package" : undefined, from);
+  return setBatchStatus(companyId, batchId, next[from], actor, from === "CONDITIONING" ? "Marked ready to package" : undefined, from);
 }
 
-export function startPlannedBatch(companyId: string, batchId: string) {
+export function startPlannedBatch(companyId: string, batchId: string, actor: ActivityActor) {
   return prisma.$transaction(async (tx) => {
     const batch = await tx.batch.findUniqueOrThrow({ where: { companyId, id: batchId } });
     if (batch.status !== "PLANNED" || batch.emptiedAt) throw new BatchStageConflict("Only planned batches can be started.");
@@ -80,6 +88,7 @@ export function startPlannedBatch(companyId: string, batchId: string) {
         brewDate: batch.brewDate ?? new Date(),
       },
     });
+    await logBatchActivity(tx, actor, batch, "Started brewing");
     await tx.batchEvent.create({
       data: {
         companyId,
@@ -95,7 +104,7 @@ export function startPlannedBatch(companyId: string, batchId: string) {
 export class BatchStageConflict extends Error {}
 export class BatchStageBlocked extends Error {}
 
-export function setBatchStatus(companyId: string, batchId: string, status: BatchStatus, notes?: string, expectedStatus?: BatchStatus) {
+export function setBatchStatus(companyId: string, batchId: string, status: BatchStatus, actor: ActivityActor, notes?: string, expectedStatus?: BatchStatus) {
   return prisma.$transaction(async (tx) => {
     const batch = await tx.batch.findUniqueOrThrow({ where: { companyId, id: batchId } });
     if (expectedStatus && batch.status !== expectedStatus) throw new BatchStageConflict();
@@ -115,6 +124,7 @@ export function setBatchStatus(companyId: string, batchId: string, status: Batch
       where: { companyId, id: batchId },
       data: { status, brewDate: starting && !batch.brewDate ? new Date() : undefined },
     });
+    await logBatchActivity(tx, actor, batch, `Changed batch status to ${humanize(status === "BREWED" ? "BREWING" : status)}`);
     await tx.batchEvent.create({
       data: {
         companyId,

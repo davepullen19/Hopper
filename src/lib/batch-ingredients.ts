@@ -1,3 +1,4 @@
+import { logBatchActivity, type ActivityActor } from "@/lib/user-activity";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { recordMovement } from "@/lib/inventory";
@@ -5,7 +6,7 @@ import { recordMovement } from "@/lib/inventory";
 export class BatchIngredientsBlocked extends Error {}
 
 /** Deduct the recipe quantities scaled to this batch, once per batch. */
-export function recordBatchIngredients(companyId: string, batchId: string) {
+export function recordBatchIngredients(companyId: string, batchId: string, actor: ActivityActor) {
   return prisma.$transaction(async (tx) => {
     const batch = await tx.batch.findUniqueOrThrow({
       where: { companyId, id: batchId },
@@ -40,6 +41,7 @@ export function recordBatchIngredients(companyId: string, batchId: string) {
       });
       consumed.push({ itemId: ing.inventoryItemId, quantity: qty });
     }
+    await logBatchActivity(tx, actor, batch, "Recorded ingredient use");
     await tx.batchEvent.create({
       data: {
         companyId,

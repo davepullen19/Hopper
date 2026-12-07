@@ -1,5 +1,7 @@
 "use server";
 
+import { logUserActivity } from "@/lib/user-activity";
+import { humanize } from "@/lib/utils";
 import { Prisma } from "@prisma/client";
 import { receiptSchema, stockDetailsSchema } from "@/lib/inventory-details";
 import { revalidatePath } from "next/cache";
@@ -86,19 +88,25 @@ export async function deleteInventoryItem(id: string): Promise<ActionResult> {
 export async function createStockMovement(
   input: unknown
 ): Promise<ActionResult> {
-  const { companyId } = await requireWebUser();
+  const actor = await requireWebUser();
+  const { companyId } = actor;
   const parsed = stockMovementSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
   try {
-    await prisma.$transaction((tx) =>
-      recordMovement(tx, companyId, {
+    await prisma.$transaction(async (tx) => {
+      const movement = await recordMovement(tx, companyId, {
         inventoryItemId: parsed.data.inventoryItemId,
         type: parsed.data.type,
         quantity: parsed.data.quantity,
         notes: parsed.data.notes,
-      })
-    );
+      });
+      const item = await tx.inventoryItem.findUniqueOrThrow({
+        where: { companyId, id: movement.inventoryItemId },
+        select: { name: true, unitOfMeasure: true },
+      });
+      await logUserActivity(tx, actor, `Recorded ${humanize(parsed.data.type).toLowerCase()}`, `${item.name} · ${movement.quantity} ${item.unitOfMeasure}`);
+    });
     revalidateInventory();
     return { ok: true };
   } catch (e) {
@@ -107,20 +115,28 @@ export async function createStockMovement(
 }
 
 export async function addInventoryStock(input: unknown): Promise<ActionResult> {
-  const { companyId } = await requireWebUser();
+  const actor = await requireWebUser();
+  const { companyId } = actor;
   const parsed = receiptSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid receipt." };
   const { id, inventoryItemId, quantity, notes, unitCost, ...receipt } = parsed.data;
 
   try {
-    await prisma.$transaction((tx) => recordMovement(tx, companyId, {
-      id,
-      inventoryItemId,
-      type: "PURCHASE",
-      quantity,
-      notes: notes || "Stock received",
-      receipt: { ...receipt, ...(unitCost === undefined ? {} : { unitCost }) },
-    }));
+    await prisma.$transaction(async (tx) => {
+      const movement = await recordMovement(tx, companyId, {
+        id,
+        inventoryItemId,
+        type: "PURCHASE",
+        quantity,
+        notes: notes || "Stock received",
+        receipt: { ...receipt, ...(unitCost === undefined ? {} : { unitCost }) },
+      });
+      const item = await tx.inventoryItem.findUniqueOrThrow({
+        where: { companyId, id: movement.inventoryItemId },
+        select: { name: true, unitOfMeasure: true },
+      });
+      await logUserActivity(tx, actor, "Received stock", `${item.name} · ${movement.quantity} ${item.unitOfMeasure}`);
+    });
     revalidateInventory();
     return { ok: true };
   } catch (error) {

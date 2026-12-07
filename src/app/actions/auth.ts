@@ -1,5 +1,6 @@
 "use server";
 
+import { logUserActivity } from "@/lib/user-activity";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { redirect } from "next/navigation";
@@ -23,6 +24,7 @@ export async function signIn(input: unknown): Promise<ActionResult> {
     return { ok: false, error: "Invalid email or password" };
   }
 
+  await logUserActivity(prisma, user, "Signed in on web");
   await setSessionCookie(user.id);
   return { ok: true };
 }

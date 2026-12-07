@@ -40,9 +40,9 @@ export const POST = mobileRoute(async (request, user) => {
 
   try {
     if ("nickname" in input.data) {
-      await updateBatchNickname(user.companyId, batchId, input.data.nickname);
-    } else if ("from" in input.data) await advanceBatchStage(user.companyId, batchId, input.data.from);
-    else await recordBatchIngredients(user.companyId, batchId);
+      await updateBatchNickname(user.companyId, batchId, input.data.nickname, user);
+    } else if ("from" in input.data) await advanceBatchStage(user.companyId, batchId, input.data.from, user);
+    else await recordBatchIngredients(user.companyId, batchId, user);
   } catch (error) {
     if (error instanceof BatchStageConflict ||
         (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034")) {

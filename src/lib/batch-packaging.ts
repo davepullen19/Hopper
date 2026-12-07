@@ -1,3 +1,4 @@
+import { logBatchActivity, type ActivityActor } from "@/lib/user-activity";
 import "server-only";
 
 import { revalidatePath } from "next/cache";
@@ -9,7 +10,6 @@ import { isReadyToPackage } from "@/lib/batch-status";
 import { batchYieldSchema, batchPackageSchema } from "@/lib/validations";
 import { type ActionResult, toErrorMessage } from "@/lib/action-result";
 import { recordMovement } from "@/lib/inventory";
-import { calcDuty, isDraughtPackage, SPR_DISCOUNT_PCT } from "@/lib/duty";
 import { batchVolumeFromRemaining, getPackagingProgress, remainingBeer } from "@/lib/production";
 
 export function revalidateBatches(id?: string) {
@@ -34,7 +34,7 @@ export async function markCleaningDue(tx: Prisma.TransactionClient, companyId: s
   return count > 0 ? code : null;
 }
 
-export async function saveBatchYield(companyId: string, input: unknown): Promise<ActionResult> {
+export async function saveBatchYield(companyId: string, input: unknown, actor: ActivityActor): Promise<ActionResult> {
   const parsed = batchYieldSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
@@ -64,7 +64,8 @@ export async function saveBatchYield(companyId: string, input: unknown): Promise
         actualVolume = data.actualVolume;
       }
 
-      await tx.batch.update({ where: { companyId, id: batchId }, data: { actualVolume } });
+      const batch = await tx.batch.update({ where: { companyId, id: batchId }, data: { actualVolume } });
+      await logBatchActivity(tx, actor, batch, `Recorded yield of ${actualVolume} L`);
       await tx.batchEvent.create({
         data: {
           companyId,
@@ -89,7 +90,7 @@ export async function saveBatchYield(companyId: string, input: unknown): Promise
  * for the chosen product and optionally consumes packaging materials (PACKAGE).
  * Keeps the batch open between packaging runs.
  */
-export async function recordPackagingRun(companyId: string, input: unknown): Promise<ActionResult> {
+export async function recordPackagingRun(companyId: string, input: unknown, actor: ActivityActor): Promise<ActionResult> {
   const parsed = batchPackageSchema.safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
@@ -144,7 +145,7 @@ export async function recordPackagingRun(companyId: string, input: unknown): Pro
         fgItemId = created.id;
       }
 
-      await recordMovement(tx, companyId, {
+      const lot = await recordMovement(tx, companyId, {
         inventoryItemId: fgItemId,
         type: "PRODUCE",
         quantity: units,
@@ -185,34 +186,12 @@ export async function recordPackagingRun(companyId: string, input: unknown): Pro
         },
       });
 
-      // Duty point: record the alcohol duty owed for this packaging run.
-      // Only possible if the product carries an ABV and a taxable volume.
-      if (product.abv != null && product.taxableVolumeL != null) {
-        const draught = isDraughtPackage(product.packageType);
-        const d = calcDuty({
-          abv: product.abv,
-          volumePerUnitL: product.taxableVolumeL,
-          units,
-          draught,
-          sprDiscountPct: SPR_DISCOUNT_PCT,
-        });
-        await tx.dutyRecord.create({
-          data: {
-            companyId,
-            productId: product.id,
-            batchId,
-            units,
-            abv: product.abv,
-            volumePerUnitL: product.taxableVolumeL,
-            lpaTotal: d.lpaTotal,
-            draught,
-            baseRate: d.baseRate,
-            sprDiscountPct: SPR_DISCOUNT_PCT,
-            effectiveRate: d.effectiveRate,
-            dutyAmount: d.dutyAmount,
-          },
-        });
-      }
+      await logBatchActivity(tx, actor, batch, `Packaged ${units} × ${product.name}`);
+
+      await tx.stockMovement.update({
+        where: { companyId, id: lot.id },
+        data: { dutyInputs: { abv: product.abv, volumeL: product.taxableVolumeL, packageType: product.packageType } },
+      });
     }, { isolationLevel: "Serializable" });
     revalidateBatches(batchId);
     revalidatePath("/duty");
@@ -222,7 +201,7 @@ export async function recordPackagingRun(companyId: string, input: unknown): Pro
   }
 }
 
-export async function updatePackagingPlan(companyId: string, batchId: string, productId: string, units: number): Promise<ActionResult> {
+export async function updatePackagingPlan(companyId: string, batchId: string, productId: string, units: number, actor: ActivityActor): Promise<ActionResult> {
   if (!Number.isSafeInteger(units) || units < 0) return { ok: false, error: "Enter a whole number of units." };
   try {
     await prisma.$transaction(async (tx) => {
@@ -235,6 +214,7 @@ export async function updatePackagingPlan(companyId: string, batchId: string, pr
       if (units === 0) delete targets[productId];
       else targets[productId] = units;
       await tx.batch.update({ where: { companyId, id: batchId }, data: { packagingTargets: targets } });
+      await logBatchActivity(tx, actor, batch, units === 0 ? "Removed packaging target" : "Updated packaging plan");
     }, { isolationLevel: "Serializable" });
     revalidateBatches(batchId);
     return { ok: true };
@@ -245,7 +225,7 @@ export async function updatePackagingPlan(companyId: string, batchId: string, pr
 
 const litres = z.number().finite().nonnegative();
 
-export async function closePackagedBatch(companyId: string, userId: string, batchId: string, input: unknown): Promise<ActionResult<{ cleaningTank: string | null }>> {
+export async function closePackagedBatch(companyId: string, actor: ActivityActor, batchId: string, input: unknown): Promise<ActionResult<{ cleaningTank: string | null }>> {
   const parsed = z.object({
     vessel: z.string().trim().min(1).nullable(),
     remainingL: litres.optional(),
@@ -281,10 +261,11 @@ export async function closePackagedBatch(companyId: string, userId: string, batc
             ? `${status === "COMPLETE" ? "Batch completed. " : ""}Emptied ${vessel} · ${remainingL} L left before emptying${reason ? ` · ${reason}` : ""}${tankToClean ? " · Needs cleaning" : ""}`
             : "Batch completed",
           metadata: vessel
-            ? { action: "empty", vessel, remainingL: remainingL ?? 0, reason: reason || null, userId }
-            : { from: batch.status, to: status, userId },
+            ? { action: "empty", vessel, remainingL: remainingL ?? 0, reason: reason || null, userId: actor.id }
+            : { from: batch.status, to: status, userId: actor.id },
         },
       });
+      await logBatchActivity(tx, actor, batch, status === "COMPLETE" ? "Completed batch" : "Emptied tank");
       return tankToClean;
     }, { isolationLevel: "Serializable" });
     revalidateBatches(batchId);

@@ -23,12 +23,12 @@ export async function verifyPassword(password: string, hash: string) {
 export async function authenticateCredentials(email: string, password: string) {
   const user = await prisma.user.findUnique({
     where: { email: email.toLowerCase() },
-    select: { id: true, name: true, email: true, role: true, passwordHash: true, company: { select: { name: true } } },
+    select: { id: true, name: true, email: true, role: true, companyId: true, passwordHash: true, company: { select: { name: true } } },
   });
   if (!user?.passwordHash || !(await verifyPassword(password, user.passwordHash))) {
     return null;
   }
-  return { id: user.id, name: user.name, email: user.email, role: user.role, company: user.company };
+  return { id: user.id, name: user.name, email: user.email, role: user.role, companyId: user.companyId, company: user.company };
 }
 
 // ---- cookie helpers (server actions / route handlers) ----
