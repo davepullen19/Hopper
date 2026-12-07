@@ -26,6 +26,7 @@ import { batchVolumeFromRemaining, getPackagingProgress, remainingBeer } from "@
 
 function revalidateBatches(id?: string) {
   revalidatePath("/batches");
+  revalidatePath("/batches/history");
   if (id) revalidatePath(`/batches/${id}`, "layout");
   revalidatePath("/inventory");
   revalidatePath("/stock-movements");

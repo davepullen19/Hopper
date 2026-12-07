@@ -1,18 +1,22 @@
+import { ACTIVE_BATCH_STATUSES } from "@/lib/batches";
+import { listClosedBatches, RECENT_COMPLETED_BATCHES } from "@/lib/batch-history";
+import { ClosedBatchesTable } from "./closed-batches-table";
 import { getBrewDate, getTankTiming, tankTimingEvents, formatTankAge, hasActiveTank } from "@/lib/batch-timing";
 import { requireWebUser } from "@/lib/auth";
 import Link from "next/link";
 import { previewBatchCode } from "@/lib/brewery-codes";
 import { prisma } from "@/lib/db";
 import { PageHeader } from "@/components/page-header";
+import { BatchesNavigation } from "./batches-navigation";
 import { BatchesClient } from "./batches-client";
 
 export const dynamic = "force-dynamic";
 
 export default async function BatchesPage() {
   const { companyId } = await requireWebUser();
-  const [batches, recipes, products, nextBatchCode, tanks] = await Promise.all([
+  const [batches, recipes, products, nextBatchCode, tanks, completed] = await Promise.all([
     prisma.batch.findMany({
-      where: { companyId },
+      where: { companyId, status: { in: ACTIVE_BATCH_STATUSES } },
       orderBy: { createdAt: "desc" },
       select: {
         id: true,
@@ -48,6 +52,7 @@ export default async function BatchesPage() {
       orderBy: { code: "asc" },
       select: { code: true, capacityL: true, inService: true, cleaningDueAt: true, paaCompletedAt: true },
     }),
+    listClosedBatches(companyId, { limit: RECENT_COMPLETED_BATCHES, completedOnly: true }),
   ]);
 
   const now = Date.now();
@@ -65,7 +70,15 @@ export default async function BatchesPage() {
         description="Production runs. Every action writes a batch event."
         action={<Link href="/settings/brewery" className="text-sm underline">Tanks &amp; QR labels</Link>}
       />
+      <BatchesNavigation active="active" />
       <BatchesClient batches={rows} recipes={recipes} products={products} nextBatchCode={nextBatchCode} tanks={tanks} />
+      <section className="mt-8 space-y-3" aria-labelledby="recent-completed">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="recent-completed" className="text-base font-semibold">Recently completed</h2>
+          <Link className="text-sm underline-offset-4 hover:underline" href="/batches/history">View batch history</Link>
+        </div>
+        <ClosedBatchesTable batches={completed} empty="No batches completed yet." />
+      </section>
     </div>
   );
 }

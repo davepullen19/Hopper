@@ -29,6 +29,7 @@ interface DataTableProps<TData, TValue> {
   columns: ColumnDef<TData, TValue>[];
   data: TData[];
   searchPlaceholder?: string;
+  emptyMessage?: string;
   /** Optional right-aligned toolbar content (e.g. a status filter). */
   toolbar?: React.ReactNode;
   pageSize?: number;
@@ -38,6 +39,7 @@ export function DataTable<TData, TValue>({
   columns,
   data,
   searchPlaceholder = "Search…",
+  emptyMessage = "No results.",
   toolbar,
   pageSize = 10,
 }: DataTableProps<TData, TValue>) {
@@ -112,7 +114,7 @@ export function DataTable<TData, TValue>({
                   colSpan={columns.length}
                   className="h-24 text-center text-muted-foreground"
                 >
-                  No results.
+                  {emptyMessage}
                 </TableCell>
               </TableRow>
             )}

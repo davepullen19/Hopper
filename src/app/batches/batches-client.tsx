@@ -39,8 +39,6 @@ const STATUSES = [
   "FERMENTING",
   "CONDITIONING",
   "READY_TO_PACKAGE",
-  "COMPLETE",
-  "DUMPED",
 ] as const;
 
 export function BatchesClient({
@@ -175,6 +173,7 @@ export function BatchesClient({
         columns={columns}
         data={data}
         searchPlaceholder="Search batches…"
+        emptyMessage={batches.length === 0 ? "There are no active brews at the moment." : "No batches match your search or filters."}
         toolbar={
           <div className="flex gap-2">
             <Select value={statusFilter} onValueChange={setStatusFilter}>
